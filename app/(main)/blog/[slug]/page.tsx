@@ -13,9 +13,28 @@ import { CommentsSection } from "@/app/components/blog/CommentsSection";
 import { SocialShare } from "@/app/components/blog/SocialShare";
 
 import { Metadata } from "next";
-import Setting from "@/models/Setting";
+import { getSiteSettings } from "@/lib/settings";
+import { DraftPostGate } from "./DraftPostGate";
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 3600;
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  await dbConnect();
+  const now = new Date();
+  const posts = await Post.find({
+    $or: [
+      { status: "published" },
+      { status: "scheduled", scheduledPublishDate: { $lte: now } },
+    ],
+  })
+    .select("slug")
+    .lean();
+
+  return (posts as Array<{ slug?: string }>)
+    .filter((p) => Boolean(p.slug))
+    .map((p) => ({ slug: p.slug! }));
+}
 
 export async function generateMetadata({
   params,
@@ -174,11 +193,7 @@ async function getPrevPost(date: Date) {
     .lean();
 }
 
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
-
 import { NewsletterForm } from "@/app/components/NewsletterForm";
-import Subscriber from "@/models/Subscriber";
 import { ViewCounter } from "@/app/components/blog/ViewCounter";
 import { ReadingProgress } from "@/app/components/blog/ReadingProgress";
 import { AuthorBio } from "@/app/components/blog/AuthorBio";
@@ -193,38 +208,20 @@ export default async function BlogPostPage({
 }) {
   const { slug } = await params;
   const post = await getPost(slug);
-  const session = await getServerSession(authOptions);
-
-  const userRoles = (session?.user as any)?.roles || [];
-  const isAdmin = userRoles.some((r: string) => ["admin", "super_admin", "ADMIN", "SUPER_ADMIN"].includes(r));
-  const canPreview = userRoles.some((r: string) => ["admin", "super_admin", "writer", "editor", "ADMIN", "SUPER_ADMIN", "WRITER", "EDITOR"].includes(r));
 
   if (!post) {
     notFound();
   }
 
-  // Hide unpublished posts from public
+  // Hide unpublished posts from public ISR cache; staff previews load securely client-side
   const isScheduled =
     post.status === "scheduled" &&
     post.scheduledPublishDate &&
     new Date(post.scheduledPublishDate) <= new Date();
   const isLive = post.status === "published" || isScheduled;
 
-  if (!isLive && !canPreview) {
-    notFound();
-  }
-
-  let initialEmail = "";
-  let isSubscribed = false;
-
-  if (session?.user?.email) {
-    initialEmail = session.user.email;
-    // Check if already subscribed
-    await dbConnect();
-    const sub = await Subscriber.findOne({ email: initialEmail });
-    if (sub) {
-      isSubscribed = true;
-    }
+  if (!isLive) {
+    return <DraftPostGate postId={post._id.toString()} />;
   }
 
   const relatedPosts = await getRelatedPosts(post.category, post._id);
@@ -232,19 +229,11 @@ export default async function BlogPostPage({
   const prevPost = await getPrevPost(post.createdAt);
   const authorPosts = post.author ? await getAuthorPosts(post.author._id, post._id) : [];
 
-  // Fetch Global Comment Settings
-  await dbConnect();
-  const settings = await Setting.find({
-    key: { $in: ["comments_enabled", "auto_close_days"] },
-  });
-  const config = settings.reduce((acc: any, curr: any) => {
-    acc[curr.key] = curr.value;
-    return acc;
-  }, {});
-
+  // Fetch Global Comment Settings from cached helper
+  const config = await getSiteSettings();
   const isCommentsEnabled =
-    config.comments_enabled !== undefined ? config.comments_enabled : true;
-  const autoCloseDays = parseInt(config.auto_close_days || "0");
+    config.comments_enabled !== undefined ? Boolean(config.comments_enabled) : true;
+  const autoCloseDays = parseInt(String(config.auto_close_days || "0"), 10);
 
   // Logic for Auto-closing
   let isCommentsClosed = false;
@@ -269,27 +258,47 @@ export default async function BlogPostPage({
             src={post.image}
             alt={post.title}
             fill
-            className="object-cover opacity-60"
+            className="object-cover opacity-60 light:opacity-100"
           />
         ) : (
-          <div className="absolute inset-0 bg-gradient-to-br from-zinc-900 via-zinc-800 to-black opacity-80" />
+          <div className="absolute inset-0 bg-gradient-to-br from-zinc-900 via-zinc-800 to-black light:from-[#F2ECE2] light:via-[#FAF7F2] light:to-[#EFE7DA] opacity-80" />
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-background via-background/60 to-transparent" />
+        <div
+          className={`absolute inset-0 bg-gradient-to-t ${
+            post.image
+              ? "from-background via-background/60 to-transparent light:from-black/85 light:via-black/40 light:to-black/10"
+              : "from-background via-background/60 to-transparent"
+          }`}
+        />
 
         <Container className="relative flex-1 flex flex-col justify-end pb-16 pt-32">
           <div className="flex justify-between items-end mb-4">
-            <div className="inline-block rounded-full border border-accent/50 bg-accent/10 px-4 py-1 text-sm font-medium text-accent backdrop-blur-md">
+            <div
+              className={`inline-block rounded-full border px-4 py-1 text-sm font-medium backdrop-blur-md ${
+                post.image
+                  ? "border-accent/50 bg-accent/10 text-accent light:border-[#E2C6B9]/50 light:bg-black/45 light:text-[#E2C6B9]"
+                  : "border-accent/50 bg-accent/10 text-accent"
+              }`}
+            >
               {post.category?.name || "Uncategorized"}
             </div>
           </div>
 
-          <h1 className="text-4xl md:text-5xl lg:text-6xl font-serif font-medium text-white mb-6 max-w-4xl leading-tight text-balance">
+          <h1
+            className={`text-4xl md:text-5xl lg:text-6xl font-serif font-medium mb-6 max-w-4xl leading-tight text-balance ${
+              post.image ? "text-white" : "text-white light:text-foreground"
+            }`}
+          >
             {post.title}
           </h1>
 
           <div className="flex items-center gap-6">
             <div className="flex items-center gap-3">
-              <div className="h-12 w-12 rounded-full overflow-hidden border border-white/20 relative">
+              <div
+                className={`h-12 w-12 rounded-full overflow-hidden border relative ${
+                  post.image ? "border-white/25" : "border-white/20 light:border-border"
+                }`}
+              >
                 <Image
                   src={post.author?.image || `https://ui-avatars.com/api/?name=${encodeURIComponent(post.author?.name || "CSWITHBS Admin")}&background=random`}
                   alt={post.author?.name || "Unknown Author"}
@@ -298,16 +307,18 @@ export default async function BlogPostPage({
                 />
               </div>
               <div>
-                <p className="text-white font-medium">{post.author?.name || "CSWITHBS Admin"}</p>
+                <p className={post.image ? "text-white font-medium" : "text-white light:text-foreground font-medium"}>
+                  {post.author?.name || "CSWITHBS Admin"}
+                </p>
                 {post.author?.title && (
-                  <p className="text-xs text-muted">
+                  <p className={post.image ? "text-xs text-zinc-200" : "text-xs text-muted"}>
                     {post.author.title}
                   </p>
                 )}
               </div>
             </div>
-            <div className="h-10 w-px bg-white/20" />
-            <div className="text-sm text-muted">
+            <div className={post.image ? "h-10 w-px bg-white/25" : "h-10 w-px bg-white/20 light:bg-border"} />
+            <div className={post.image ? "text-sm text-zinc-200" : "text-sm text-muted"}>
               <p>{new Date(post.createdAt).toLocaleDateString()}</p>
               <p>{post.readTime}</p>
             </div>
@@ -320,7 +331,7 @@ export default async function BlogPostPage({
           {/* Main Content */}
           <article className="lg:col-span-8 flex flex-col">
             {/* Breadcrumbs */}
-            <div className="flex items-center gap-3 text-[11px] text-zinc-500 mb-12 uppercase tracking-[0.2em] font-bold">
+            <div className="flex items-center gap-3 text-[11px] text-zinc-500 light:text-muted mb-12 uppercase tracking-[0.2em] font-bold">
               <Link href="/" className="hover:text-accent transition-colors">
                 Home
               </Link>
@@ -332,14 +343,14 @@ export default async function BlogPostPage({
                 Blog
               </Link>
               <span className="opacity-20">/</span>
-              <span className="text-zinc-400 truncate max-w-[200px]">
+              <span className="text-zinc-400 light:text-foreground truncate max-w-[200px]">
                 {post.category?.name || "Article"}
               </span>
             </div>
 
             <div className="max-w-3xl">
               {/* Intro (Bold) */}
-              <p className="text-xl font-serif text-white/90 mb-12 italic leading-relaxed opacity-90">
+              <p className="text-xl font-serif text-white/90 light:text-foreground/90 mb-12 italic leading-relaxed opacity-90">
                 {post.excerpt}
               </p>
 
@@ -361,13 +372,13 @@ export default async function BlogPostPage({
               </div>
 
               {/* Tags & Share */}
-              <div className="mt-16 pt-10 border-t border-white/5 flex flex-wrap gap-6 justify-between items-center">
+              <div className="mt-16 pt-10 border-t border-white/5 light:border-border flex flex-wrap gap-6 justify-between items-center">
                 <div className="flex flex-wrap gap-2">
                   {post.tags &&
                     post.tags.map((tag: string) => (
                       <span
                         key={tag}
-                        className="px-4 py-1.5 rounded-full bg-white/5 border border-white/5 text-xs font-bold uppercase tracking-wider text-zinc-500 hover:text-accent hover:border-accent/30 transition-all cursor-pointer"
+                        className="px-4 py-1.5 rounded-full bg-white/5 light:bg-card border border-white/5 light:border-border text-xs font-bold uppercase tracking-wider text-zinc-500 light:text-muted hover:text-accent hover:border-accent/30 transition-all cursor-pointer"
                       >
                         #{tag}
                       </span>
@@ -385,16 +396,16 @@ export default async function BlogPostPage({
               </div>
 
               {/* Next / Previous article navigation */}
-              <div className="mt-16 pt-10 border-t border-white/5 grid grid-cols-1 md:grid-cols-2 gap-8">
+              <div className="mt-16 pt-10 border-t border-white/5 light:border-border grid grid-cols-1 md:grid-cols-2 gap-8">
                 {prevPost && (
                   <Link
                     href={`/blog/${prevPost.slug}`}
-                    className="group flex flex-col gap-3 p-6 rounded-2xl bg-white/5 border border-white/5 hover:border-accent/30 transition-all"
+                    className="group flex flex-col gap-3 p-6 rounded-2xl bg-white/5 light:bg-card border border-white/5 light:border-border hover:border-accent/30 transition-all"
                   >
-                    <span className="text-[10px] uppercase font-bold tracking-widest text-zinc-500 group-hover:text-accent italic">
+                    <span className="text-[10px] uppercase font-bold tracking-widest text-zinc-500 light:text-muted group-hover:text-accent italic">
                       Previous Article
                     </span>
-                    <span className="text-white font-medium line-clamp-2 group-hover:translate-x-1 transition-transform">
+                    <span className="text-white light:text-foreground font-medium line-clamp-2 group-hover:translate-x-1 transition-transform">
                       {prevPost.title}
                     </span>
                   </Link>
@@ -402,12 +413,12 @@ export default async function BlogPostPage({
                 {nextPost && (
                   <Link
                     href={`/blog/${nextPost.slug}`}
-                    className="group flex flex-col gap-3 p-6 rounded-2xl bg-white/5 border border-white/5 hover:border-accent/30 transition-all text-right items-end"
+                    className="group flex flex-col gap-3 p-6 rounded-2xl bg-white/5 light:bg-card border border-white/5 light:border-border hover:border-accent/30 transition-all text-right items-end"
                   >
-                    <span className="text-[10px] uppercase font-bold tracking-widest text-zinc-500 group-hover:text-accent italic">
+                    <span className="text-[10px] uppercase font-bold tracking-widest text-zinc-500 light:text-muted group-hover:text-accent italic">
                       Next Article
                     </span>
-                    <span className="text-white font-medium line-clamp-2 group-hover:-translate-x-1 transition-transform">
+                    <span className="text-white light:text-foreground font-medium line-clamp-2 group-hover:-translate-x-1 transition-transform">
                       {nextPost.title}
                     </span>
                   </Link>
@@ -432,22 +443,17 @@ export default async function BlogPostPage({
             </div>
 
             {/* Newsletter Widget - Premium Look */}
-            <div className="rounded-3xl border border-white/5 bg-gradient-to-br from-zinc-900 via-zinc-900 to-black p-8 relative overflow-hidden group">
+            <div className="rounded-3xl border border-white/5 light:border-border bg-gradient-to-br from-zinc-900 via-zinc-900 to-black light:from-[#FFFDF9] light:via-[#FAF7F2] light:to-[#F3EDE3] p-8 relative overflow-hidden group light:shadow-sm">
               <div className="absolute top-0 right-0 w-32 h-32 bg-accent/10 rounded-full blur-[80px] -mr-10 -mt-10 group-hover:bg-accent/20 transition-all duration-500"></div>
-              <h4 className="text-2xl font-serif font-medium text-white mb-3 relative z-10">
+              <h4 className="text-2xl font-serif font-medium text-white light:text-foreground mb-3 relative z-10">
                 Knowledge Weekly
               </h4>
-              <p className="text-sm text-zinc-400 mb-8 relative z-10 leading-relaxed">
+              <p className="text-sm text-zinc-400 light:text-muted mb-8 relative z-10 leading-relaxed">
                 Unlock exclusive technical deep-dives and philosophical insights
                 delivered to your inbox every Sunday.
               </p>
               <div className="relative z-10">
-                <NewsletterForm
-                  initialEmail={initialEmail}
-                  isSubscribed={isSubscribed}
-                  variant="sidebar"
-                  source="blog-post"
-                />
+                <NewsletterForm variant="sidebar" source="blog-post" />
               </div>
             </div>
 
@@ -458,9 +464,9 @@ export default async function BlogPostPage({
 
         {/* Related Posts */}
         {relatedPosts.length > 0 && (
-          <div className="mt-32 pt-16 border-t border-white/5">
+          <div className="mt-32 pt-16 border-t border-white/5 light:border-border">
             <div className="flex items-center justify-between mb-12">
-              <h3 className="text-3xl font-serif font-medium text-white">
+              <h3 className="text-3xl font-serif font-medium text-white light:text-foreground">
                 Continue Reading
               </h3>
               <Link

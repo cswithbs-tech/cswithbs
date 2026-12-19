@@ -4,10 +4,10 @@ import { Inter, Outfit, JetBrains_Mono, Lora } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "./providers";
 import { ToastProvider } from "./context/ToastContext";
+import { ThemeProvider } from "./context/ThemeContext";
 import ClientTracker from "./components/ClientTracker";
 import MaintenanceGate from "./components/MaintenanceGate";
-import dbConnect from "@/lib/db";
-import Setting from "@/models/Setting";
+import { getSiteSettings } from "@/lib/settings";
 import { GoogleAnalytics } from "@next/third-parties/google";
 import { GlobalNotificationObserver } from "./components/GlobalNotificationObserver";
 import ProgressBarProvider from "./components/ProgressBarProvider";
@@ -19,26 +19,11 @@ const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mon
 const lora = Lora({ subsets: ["latin"], variable: "--font-lora" });
 
 export async function generateMetadata(): Promise<Metadata> {
-  let isIndexed = true;
-  let siteTitle = "CSWITHBS";
-  let siteTagline = "Academic Portfolio & Study Materials";
-
-  try {
-    await dbConnect();
-    const settings = await Setting.find({
-      key: { $in: ["public_indexing", "site_title", "site_tagline"] },
-    });
-    const config = settings.reduce((acc: any, curr: any) => {
-      acc[curr.key] = curr.value;
-      return acc;
-    }, {});
-
-    isIndexed = config.public_indexing !== false;
-    siteTitle = config.site_title || "CSWITHBS";
-    siteTagline = config.site_tagline || "Academic Portfolio & Study Materials";
-  } catch (error) {
-    console.error("Metadata fetch failed:", error);
-  }
+  const config = await getSiteSettings();
+  const isIndexed = config.public_indexing !== false;
+  const siteTitle = (config.site_title as string) || "CSWITHBS";
+  const siteTagline =
+    (config.site_tagline as string) || "Academic Portfolio & Study Materials";
 
   const fullDescription = siteTagline;
 
@@ -77,32 +62,33 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  let gaId = "";
-  try {
-    await dbConnect();
-    const gaSetting = await Setting.findOne({ key: "ga_measurement_id" });
-    gaId = gaSetting?.value || "";
-  } catch (error) {
-    console.error("Layout settings fetch failed:", error);
-  }
+  const config = await getSiteSettings();
+  const gaId = (config.ga_measurement_id as string) || "";
+
+  const themeInitScript = `(function(){try{var p=location.pathname||'';if(p.startsWith('/admin')||p.startsWith('/writers-hub')){document.documentElement.dataset.theme='dark';return;}var t=localStorage.getItem('cswithbs_theme');document.documentElement.dataset.theme=(t==='light')?'light':'dark';}catch(e){document.documentElement.dataset.theme='dark';}})();`;
 
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body
-        className={`${inter.variable} ${outfit.variable} ${jetbrainsMono.variable} ${lora.variable} antialiased font-sans bg-background text-white`}
+        className={`${inter.variable} ${outfit.variable} ${jetbrainsMono.variable} ${lora.variable} antialiased font-sans bg-background text-foreground`}
       >
         <Analytics />
         {gaId && <GoogleAnalytics gaId={gaId} />}
         <ProgressBarProvider />
-        <AuthProvider>
-          <ToastProvider>
-            <GlobalNotificationObserver />
-            <Suspense fallback={null}>
-              <ClientTracker />
-            </Suspense>
-            <MaintenanceGate>{children}</MaintenanceGate>
-          </ToastProvider>
-        </AuthProvider>
+        <ThemeProvider>
+          <AuthProvider>
+            <ToastProvider>
+              <GlobalNotificationObserver />
+              <Suspense fallback={null}>
+                <ClientTracker />
+              </Suspense>
+              <MaintenanceGate>{children}</MaintenanceGate>
+            </ToastProvider>
+          </AuthProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

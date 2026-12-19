@@ -1,9 +1,19 @@
 import { NextResponse } from "next/server";
 import dbConnect from "@/lib/db";
 import Subscriber from "@/models/Subscriber";
+import { checkRateLimit, escapeRegex, getClientIp } from "@/lib/security";
 
 export async function POST(req: Request) {
   try {
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`unsubscribe:${ip}`, 10, 15 * 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please try again later." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const { email } = await req.json();
 
     if (!email) {
@@ -15,7 +25,7 @@ export async function POST(req: Request) {
     await dbConnect();
 
     const subscriber = await Subscriber.findOne({
-      email: { $regex: `^${cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' },
+      email: { $regex: `^${escapeRegex(cleanEmail)}$`, $options: 'i' },
     });
 
     if (!subscriber) {

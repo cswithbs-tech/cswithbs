@@ -22,13 +22,13 @@ export const FilterBar = ({ categories, activeCategory }: FilterProps) => {
     };
 
     return (
-        <div className="flex flex-wrap items-center gap-4 border-b border-white/10 pb-4 mb-10 text-white">
+        <div className="flex flex-wrap items-center gap-4 border-b border-white/10 light:border-border pb-4 mb-10 text-white light:text-foreground">
             <Link
                 href={`/blog?${createQueryString('category', 'All')}`}
                 className={`px-4 py-2 rounded-full text-sm font-medium transition-all ${
                     activeCategory === 'All' 
-                        ? 'bg-accent text-black' 
-                        : 'bg-white/5 text-muted hover:text-white hover:bg-white/10'
+                        ? 'bg-accent text-black light:text-accent-foreground' 
+                        : 'bg-white/5 light:bg-card text-muted hover:text-white light:hover:text-foreground hover:bg-white/10 light:hover:bg-surface-elevated border border-transparent light:border-border'
                 }`}
             >
                 All
@@ -39,8 +39,8 @@ export const FilterBar = ({ categories, activeCategory }: FilterProps) => {
                     href={`/blog?${createQueryString('category', cat)}`}
                     className={`px-4 py-2 rounded-full text-sm font-medium transition-all ${
                         activeCategory === cat 
-                            ? 'bg-accent text-black' 
-                            : 'bg-white/5 text-muted hover:text-white hover:bg-white/10'
+                            ? 'bg-accent text-black light:text-accent-foreground' 
+                            : 'bg-white/5 light:bg-card text-muted hover:text-white light:hover:text-foreground hover:bg-white/10 light:hover:bg-surface-elevated border border-transparent light:border-border'
                     }`}
                 >
                     {cat}

@@ -1,7 +1,7 @@
 import { ImageResponse } from "next/og";
 
-// Route segment config
-export const runtime = "edge";
+// Pre-render icon statically at build time to avoid Edge function invocations
+export const dynamic = "force-static";
 
 // Image metadata
 export const size = {

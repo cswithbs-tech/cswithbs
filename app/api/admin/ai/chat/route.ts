@@ -9,8 +9,12 @@ import Chapter from "@/models/Chapter";
 import Note from "@/models/Note";
 import Post from "@/models/Post";
 import { callGeminiChat, GeminiChatMessage } from "@/lib/ai";
+import { AI_FEATURES_ENABLED, disabledFeatureResponse } from "@/lib/features";
 
 export async function GET(req: Request) {
+  if (!AI_FEATURES_ENABLED) {
+    return disabledFeatureResponse("AI Studio");
+  }
   try {
     const session = await getServerSession(authOptions);
     if (!session) {
@@ -46,6 +50,9 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  if (!AI_FEATURES_ENABLED) {
+    return disabledFeatureResponse("AI Studio");
+  }
   try {
     const session = await getServerSession(authOptions);
     if (!session) {

@@ -26,28 +26,28 @@ export const FAQ = () => {
 
   return (
     <div className="w-full max-w-3xl mx-auto">
-      <h2 className="text-3xl font-bold text-white mb-8 text-center">Frequently Asked Questions</h2>
+      <h2 className="text-3xl font-bold text-white light:text-foreground mb-8 text-center">Frequently Asked Questions</h2>
       <div className="space-y-4">
         {faqs.map((faq, idx) => (
           <div 
             key={idx} 
             className={`rounded-xl border transition-all duration-300 overflow-hidden ${
               openIndex === idx 
-                ? 'bg-white/5 border-accent/30' 
-                : 'bg-card border-white/5 hover:border-white/10'
+                ? 'bg-white/5 light:bg-card border-accent/30 light:shadow-sm' 
+                : 'bg-card border-white/5 light:border-border hover:border-white/10 light:hover:border-accent/30'
             }`}
           >
             <button
               onClick={() => setOpenIndex(openIndex === idx ? null : idx)}
               className="flex w-full items-center justify-between p-6 text-left"
             >
-              <span className={`font-medium ${openIndex === idx ? 'text-accent' : 'text-white'}`}>
+              <span className={`font-medium ${openIndex === idx ? 'text-accent' : 'text-white light:text-foreground'}`}>
                 {faq.question}
               </span>
-              <span className={`ml-6 flex h-6 w-6 transform items-center justify-center rounded-full border border-white/10 transition-transform bg-white/5 ${
+              <span className={`ml-6 flex h-6 w-6 transform items-center justify-center rounded-full border border-white/10 light:border-border transition-transform bg-white/5 light:bg-surface-elevated ${
                 openIndex === idx ? 'rotate-180' : ''
               }`}>
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4 text-zinc-400">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4 text-zinc-400 light:text-muted">
                   <path strokeLinecap="round" strokeLinejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
                 </svg>
               </span>

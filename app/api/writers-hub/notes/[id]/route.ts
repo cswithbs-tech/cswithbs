@@ -6,6 +6,7 @@ import Notification from '@/models/Notification';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import { revalidatePath } from 'next/cache';
+import { pickAllowedFields } from '@/lib/security';
 
 // GET single note
 export async function GET(
@@ -15,8 +16,28 @@ export async function GET(
     try {
         const { id } = await params;
         await dbConnect();
-        const note = await Note.findById(id);
+        const note = await Note.findById(id).populate('subject', 'status').lean();
         if (!note) return NextResponse.json({ error: 'Note not found' }, { status: 404 });
+
+        const isScheduledLive =
+            note.status === 'scheduled' &&
+            note.scheduledPublishDate &&
+            new Date(note.scheduledPublishDate) <= new Date();
+        const isLive = note.status === 'published' || isScheduledLive;
+        const subjectDraft = (note.subject as any)?.status === 'draft';
+
+        if (!isLive || subjectDraft) {
+            const session = await getServerSession(authOptions);
+            const user = session?.user as any;
+            const roles: string[] = Array.isArray(user?.roles) ? user.roles : [];
+            const isStaff = roles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'WRITER', 'EDITOR'].includes(r.toUpperCase()));
+            const isAuthor = user?.id && note.author?.toString() === user.id;
+
+            if (!session || (!isStaff && !isAuthor)) {
+                return NextResponse.json({ error: 'Note not found' }, { status: 404 });
+            }
+        }
+
         return NextResponse.json(note);
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });
@@ -46,7 +67,15 @@ export async function PATCH(
             return NextResponse.json({ error: 'Unauthorized: You can only edit your own notes.' }, { status: 403 });
         }
 
-        const body = await request.json();
+        const rawBody = await request.json();
+        const allowedNoteFields = [
+            'title', 'slug', 'excerpt', 'content', 'contentJson',
+            'subject', 'chapter', 'order', 'language', 'image',
+            'tags', 'featured', 'status', 'scheduledPublishDate',
+            'isFreePreview', 'isRestricted', 'resources',
+            'seoTitle', 'seoDescription', 'canonicalUrl', 'ogImage', 'noindex'
+        ] as const;
+        const body = pickAllowedFields<Record<string, any>>(rawBody, allowedNoteFields);
 
         // Recalculate read time if content changes
         if (body.content || body.contentJson) {
@@ -91,6 +120,16 @@ export async function PATCH(
         }
 
         revalidatePath('/writers-hub/notes');
+        revalidatePath('/courses');
+        revalidatePath('/courses/all');
+        revalidatePath('/');
+        if (finalNote?.subject) {
+            const subj = await Subject.findById(finalNote.subject).select('slug').lean();
+            if (subj?.slug) {
+                revalidatePath(`/courses/${subj.slug}`, 'layout');
+                revalidatePath(`/courses/${subj.slug}/${finalNote.slug}`);
+            }
+        }
         return NextResponse.json(finalNote);
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });
@@ -123,6 +162,16 @@ export async function DELETE(
         await Note.findByIdAndDelete(id);
 
         revalidatePath('/writers-hub/notes');
+        revalidatePath('/courses');
+        revalidatePath('/courses/all');
+        revalidatePath('/');
+        if (note.subject) {
+            const subj = await Subject.findById(note.subject).select('slug').lean();
+            if (subj?.slug) {
+                revalidatePath(`/courses/${subj.slug}`, 'layout');
+                revalidatePath(`/courses/${subj.slug}/${note.slug}`);
+            }
+        }
         return NextResponse.json({ message: 'Note deleted' });
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });

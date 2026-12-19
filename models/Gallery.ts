@@ -7,7 +7,7 @@ export interface IGallery extends Document {
   publicId?: string; // from Cloudinary
   isActive: boolean;
   order: number;
-  uploadedBy: any; // Populated User | ObjectId
+  uploadedBy: mongoose.Types.ObjectId | { _id: string; name?: string; image?: string };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -24,6 +24,8 @@ const GallerySchema: Schema = new Schema(
   },
   { timestamps: true }
 );
+
+GallerySchema.index({ isActive: 1, order: 1, createdAt: -1 });
 
 export default mongoose.models.Gallery ||
   mongoose.model<IGallery>("Gallery", GallerySchema);

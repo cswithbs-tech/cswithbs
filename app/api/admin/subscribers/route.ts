@@ -4,6 +4,7 @@ import Subscriber from '@/models/Subscriber';
 import User from '@/models/User';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
+import { escapeRegex } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,7 +42,7 @@ export async function GET(request: Request) {
     // Build filter
     const filter: any = {};
     if (query) {
-      filter.email = { $regex: query, $options: 'i' };
+      filter.email = { $regex: escapeRegex(query.slice(0, 100)), $options: 'i' };
     }
     if (status === 'active') {
       filter.active = { $ne: false };

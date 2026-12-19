@@ -58,9 +58,9 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
 
 const ToastItem = ({ toast, onClose }: { toast: Toast; onClose: () => void }) => {
     const bgColors = {
-        success: 'bg-green-500/10 border-green-500/20 text-green-500',
-        error: 'bg-red-500/10 border-red-500/20 text-red-500',
-        info: 'bg-accent/10 border-accent/20 text-accent',
+        success: 'bg-[#0D0D0D]/95 light:bg-card/98 border-green-500/25 light:border-green-600/30 text-green-500 light:text-green-700',
+        error: 'bg-[#0D0D0D]/95 light:bg-card/98 border-red-500/25 light:border-red-600/30 text-red-500 light:text-red-600',
+        info: 'bg-[#0D0D0D]/95 light:bg-card/98 border-accent/25 light:border-accent/35 text-accent',
     };
 
     const icons = {
@@ -86,13 +86,13 @@ const ToastItem = ({ toast, onClose }: { toast: Toast; onClose: () => void }) =>
             initial={{ opacity: 0, y: 50, scale: 0.9 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, x: 50, scale: 0.9 }}
-            className={`pointer-events-auto min-w-[300px] max-w-sm rounded-lg border backdrop-blur-md p-4 shadow-lg flex items-start gap-3 ${bgColors[toast.type] || bgColors.info} border bg-[#0D0D0D]`}
+            className={`pointer-events-auto min-w-[300px] max-w-sm rounded-xl border backdrop-blur-md p-4 shadow-lg light:shadow-[0_14px_36px_rgba(24,22,19,0.14)] flex items-start gap-3 ${bgColors[toast.type] || bgColors.info}`}
         >
             <div className="shrink-0 mt-0.5">{icons[toast.type]}</div>
-            <div className="flex-1 text-sm font-medium text-white/90 leading-tight pt-0.5">
+            <div className="flex-1 text-sm font-medium text-white/90 light:text-foreground leading-tight pt-0.5">
                 {toast.message}
             </div>
-            <button onClick={onClose} className="shrink-0 text-white/50 hover:text-white transition-colors">
+            <button onClick={onClose} className="shrink-0 text-white/50 light:text-muted hover:text-white light:hover:text-foreground transition-colors" aria-label="Close alert">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
                 </svg>

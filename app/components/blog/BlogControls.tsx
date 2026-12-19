@@ -110,10 +110,10 @@ export const BlogControls = ({ categories }: BlogControlsProps) => {
             placeholder="Search topics, ideas, or keywords..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            className="relative w-full bg-black/80 backdrop-blur-xl border border-white/10 rounded-2xl pl-14 pr-4 py-5 text-lg text-white placeholder:text-zinc-500 focus:outline-none focus:border-accent/50 transition-all shadow-2xl"
+            className="relative w-full bg-black/80 light:bg-card backdrop-blur-xl border border-white/10 light:border-border rounded-2xl pl-14 pr-4 py-5 text-lg text-white light:text-foreground placeholder:text-zinc-500 light:placeholder:text-muted focus:outline-none focus:border-accent/50 transition-all shadow-2xl light:shadow-sm"
           />
           <svg
-            className="absolute left-5 top-1/2 -translate-y-1/2 w-6 h-6 text-zinc-500 group-hover:text-accent transition-colors"
+            className="absolute left-5 top-1/2 -translate-y-1/2 w-6 h-6 text-zinc-500 light:text-muted group-hover:text-accent transition-colors"
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
@@ -127,7 +127,7 @@ export const BlogControls = ({ categories }: BlogControlsProps) => {
           </svg>
           <button
             type="submit"
-            className="absolute right-3 top-1/2 -translate-y-1/2 bg-white/10 hover:bg-white/20 text-white px-5 py-2 rounded-xl text-sm font-medium transition-colors border border-white/5"
+            className="absolute right-3 top-1/2 -translate-y-1/2 bg-white/10 light:bg-accent hover:bg-white/20 light:hover:bg-accent-hover text-white light:text-accent-foreground px-5 py-2 rounded-xl text-sm font-medium transition-colors border border-white/5 light:border-transparent"
           >
             Search
           </button>
@@ -136,7 +136,7 @@ export const BlogControls = ({ categories }: BlogControlsProps) => {
 
       {/* Filter Bar - Floating Glass Pill */}
       <div className="max-w-5xl mx-auto hidden lg:block">
-        <div className="bg-zinc-900/50 backdrop-blur-md border border-white/10 rounded-full p-2 flex flex-col md:flex-row gap-2 shadow-xl">
+        <div className="bg-zinc-900/50 light:bg-card backdrop-blur-md border border-white/10 light:border-border rounded-full p-2 flex flex-col md:flex-row gap-2 shadow-xl light:shadow-sm">
           {/* Language */}
           <select
             value={selectedLang}
@@ -144,14 +144,14 @@ export const BlogControls = ({ categories }: BlogControlsProps) => {
               setSelectedLang(e.target.value);
               updateFilters({ lang: e.target.value });
             }}
-            className="bg-transparent text-sm font-medium text-zinc-300 hover:text-white px-4 py-2 rounded-full cursor-pointer focus:outline-none focus:bg-white/5 hover:bg-white/5 transition-colors border-r border-white/5 md:border-none appearance-none"
+            className="bg-transparent text-sm font-medium text-zinc-300 light:text-foreground hover:text-white light:hover:text-accent px-4 py-2 rounded-full cursor-pointer focus:outline-none focus:bg-white/5 light:focus:bg-surface-elevated hover:bg-white/5 light:hover:bg-surface-elevated transition-colors border-r border-white/5 md:border-none appearance-none"
             style={{ backgroundImage: "none" }}
           >
-            <option value="All" className="bg-black">
+            <option value="All" className="bg-black light:bg-card light:text-foreground">
               All Languages
             </option>
             {languages.map((l) => (
-              <option key={l} value={l} className="bg-black">
+              <option key={l} value={l} className="bg-black light:bg-card light:text-foreground">
                 {l}
               </option>
             ))}
@@ -165,13 +165,13 @@ export const BlogControls = ({ categories }: BlogControlsProps) => {
               updateFilters({ genre: e.target.value });
             }}
             disabled={selectedLang === "All" && genres.length === 0}
-            className="bg-transparent text-sm font-medium text-zinc-300 hover:text-white px-4 py-2 rounded-full cursor-pointer focus:outline-none focus:bg-white/5 hover:bg-white/5 transition-colors border-r border-white/5 md:border-none appearance-none disabled:opacity-30"
+            className="bg-transparent text-sm font-medium text-zinc-300 light:text-foreground hover:text-white light:hover:text-accent px-4 py-2 rounded-full cursor-pointer focus:outline-none focus:bg-white/5 light:focus:bg-surface-elevated hover:bg-white/5 light:hover:bg-surface-elevated transition-colors border-r border-white/5 md:border-none appearance-none disabled:opacity-30"
           >
-            <option value="All" className="bg-black">
+            <option value="All" className="bg-black light:bg-card light:text-foreground">
               All Topics
             </option>
             {genres.map((g) => (
-              <option key={g} value={g} className="bg-black">
+              <option key={g} value={g} className="bg-black light:bg-card light:text-foreground">
                 {g}
               </option>
             ))}
@@ -185,20 +185,20 @@ export const BlogControls = ({ categories }: BlogControlsProps) => {
                 setSelectedCat(e.target.value);
                 updateFilters({ category: e.target.value });
               }}
-              className="w-full bg-transparent text-sm font-medium text-zinc-300 hover:text-white px-4 py-2 rounded-full cursor-pointer focus:outline-none focus:bg-white/5 hover:bg-white/5 transition-colors appearance-none disabled:opacity-30"
+              className="w-full bg-transparent text-sm font-medium text-zinc-300 light:text-foreground hover:text-white light:hover:text-accent px-4 py-2 rounded-full cursor-pointer focus:outline-none focus:bg-white/5 light:focus:bg-surface-elevated hover:bg-white/5 light:hover:bg-surface-elevated transition-colors appearance-none disabled:opacity-30"
             >
-              <option value="All" className="bg-black">
+              <option value="All" className="bg-black light:bg-card light:text-foreground">
                 All Categories
               </option>
               {subCategories.map((c) => (
-                <option key={c._id} value={c.name} className="bg-black">
+                <option key={c._id} value={c.name} className="bg-black light:bg-card light:text-foreground">
                   {c.name}
                 </option>
               ))}
             </select>
           </div>
 
-          <div className="w-px bg-white/10 hidden md:block mx-1"></div>
+          <div className="w-px bg-white/10 light:bg-border hidden md:block mx-1"></div>
 
           {/* Sort Order */}
           <div className="relative min-w-[140px]">
@@ -210,13 +210,13 @@ export const BlogControls = ({ categories }: BlogControlsProps) => {
               }}
               className="w-full bg-accent/10 border border-accent/20 text-accent text-sm font-bold px-4 py-2 rounded-full cursor-pointer focus:outline-none focus:bg-accent/20 transition-colors appearance-none"
             >
-              <option value="latest" className="bg-black text-white">
+              <option value="latest" className="bg-black text-white light:bg-card light:text-foreground">
                 Latest
               </option>
-              <option value="oldest" className="bg-black text-white">
+              <option value="oldest" className="bg-black text-white light:bg-card light:text-foreground">
                 Oldest
               </option>
-              <option value="popular" className="bg-black text-white">
+              <option value="popular" className="bg-black text-white light:bg-card light:text-foreground">
                 Popular
               </option>
             </select>
@@ -232,7 +232,7 @@ export const BlogControls = ({ categories }: BlogControlsProps) => {
             setSelectedLang(e.target.value);
             updateFilters({ lang: e.target.value });
           }}
-          className="bg-zinc-900 border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
+          className="bg-zinc-900 light:bg-card border border-white/10 light:border-border rounded-lg px-3 py-2 text-xs text-white light:text-foreground"
         >
           <option value="All">All Langs</option>
           {languages.map((l) => (
@@ -247,7 +247,7 @@ export const BlogControls = ({ categories }: BlogControlsProps) => {
             setSelectedGenre(e.target.value);
             updateFilters({ genre: e.target.value });
           }}
-          className="bg-zinc-900 border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
+          className="bg-zinc-900 light:bg-card border border-white/10 light:border-border rounded-lg px-3 py-2 text-xs text-white light:text-foreground"
         >
           <option value="All">All Topics</option>
           {genres.map((g) => (
@@ -262,7 +262,7 @@ export const BlogControls = ({ categories }: BlogControlsProps) => {
             setSelectedCat(e.target.value);
             updateFilters({ category: e.target.value });
           }}
-          className="bg-zinc-900 border border-white/10 rounded-lg px-3 py-2 text-xs text-white col-span-2"
+          className="bg-zinc-900 light:bg-card border border-white/10 light:border-border rounded-lg px-3 py-2 text-xs text-white light:text-foreground col-span-2"
         >
           <option value="All">All Categories</option>
           {subCategories.map((c) => (
@@ -277,7 +277,7 @@ export const BlogControls = ({ categories }: BlogControlsProps) => {
             setSortOrder(e.target.value);
             updateFilters({ sort: e.target.value });
           }}
-          className="bg-zinc-900 border border-white/10 rounded-lg px-3 py-2 text-xs text-accent col-span-2"
+          className="bg-zinc-900 light:bg-card border border-white/10 light:border-border rounded-lg px-3 py-2 text-xs text-accent col-span-2"
         >
           <option value="latest">Latest</option>
           <option value="oldest">Oldest</option>

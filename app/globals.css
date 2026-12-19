@@ -1,10 +1,14 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 
+@custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));
+
 :root {
   --background: #0d0d0d;
   --foreground: #ffffff;
   --card-bg: #1a1a1a;
+  --surface: #050505;
+  --surface-elevated: #0a0a0a;
   --accent: #E2C6B9;
   --accent-hover: #CBAA99;
   --accent-muted: #4A3A34;
@@ -19,6 +23,21 @@
 
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-serif: var(--font-lora), ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+}
+
+[data-theme="light"] {
+  --background: #FAF7F2;
+  --foreground: #181613;
+  --card-bg: #FFFDF9;
+  --surface: #FAF7F2;
+  --surface-elevated: #F3EDE3;
+  --accent: #9E583D;
+  --accent-hover: #83462E;
+  --accent-muted: #EFE1D8;
+  --accent-foreground: #FFFFFF;
+  --text-muted: #655E56;
+  --border: #E5DDD0;
+  color-scheme: light;
 }
 
 /* Custom Theme Scrollbar */
@@ -48,10 +67,25 @@
   scrollbar-color: #262626 #0d0d0d;
 }
 
+[data-theme="light"] * {
+  scrollbar-color: #CFC5B7 #FAF7F2;
+}
+
+[data-theme="light"] ::-webkit-scrollbar-track {
+  background: #FAF7F2;
+}
+
+[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: #CFC5B7;
+  border: 2px solid #FAF7F2;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card-bg);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-accent-muted: var(--accent-muted);
@@ -94,6 +128,94 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans);
   scrollbar-gutter: stable;
+}
+
+/* Override Tailwind Typography prose-invert tokens in Cream Light Mode */
+[data-theme="light"] .prose-invert {
+  --tw-prose-body: #2A2622;
+  --tw-prose-headings: #181613;
+  --tw-prose-lead: #4A433B;
+  --tw-prose-links: #9E583D;
+  --tw-prose-bold: #181613;
+  --tw-prose-counters: #655E56;
+  --tw-prose-bullets: #9E583D;
+  --tw-prose-hr: #E5DDD0;
+  --tw-prose-quotes: #37332E;
+  --tw-prose-quote-borders: #9E583D;
+  --tw-prose-captions: #655E56;
+  --tw-prose-kbd: #181613;
+  --tw-prose-kbd-shadows: 24 22 19;
+  --tw-prose-code: #83462E;
+  --tw-prose-pre-code: #E2E8F0;
+  --tw-prose-pre-bg: #1C1917;
+  --tw-prose-th-borders: #DED3C3;
+  --tw-prose-td-borders: #E5DDD0;
+}
+
+/* Theme-aware Subject / Chapter Badges (--badge-dark / --badge-light CSS vars) */
+.accent-badge {
+  background-color: color-mix(in srgb, var(--badge-dark, #E2C6B9) 12%, transparent);
+  border-color: color-mix(in srgb, var(--badge-dark, #E2C6B9) 28%, transparent);
+  color: var(--badge-dark, #E2C6B9);
+}
+
+[data-theme="light"] .accent-badge {
+  background-color: color-mix(in srgb, var(--badge-light, #9E583D) 11%, transparent);
+  border-color: color-mix(in srgb, var(--badge-light, #9E583D) 30%, transparent);
+  color: var(--badge-light, #9E583D);
+}
+
+.accent-solid-btn {
+  background-color: var(--badge-dark, #E2C6B9);
+  color: #000000;
+}
+
+[data-theme="light"] .accent-solid-btn {
+  background-color: var(--badge-light, #9E583D);
+  color: #FFFFFF;
+}
+
+.accent-bar-bg {
+  background-color: var(--badge-dark, #E2C6B9);
+}
+
+[data-theme="light"] .accent-bar-bg {
+  background-color: var(--badge-light, #9E583D);
+}
+
+.accent-icon-color {
+  color: var(--badge-dark, #E2C6B9);
+}
+
+[data-theme="light"] .accent-icon-color {
+  color: var(--badge-light, #9E583D);
+}
+
+.course-placeholder-bg {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--badge-dark, #E2C6B9) 10%, transparent) 0%, #0d0d0d 100%);
+}
+
+[data-theme="light"] .course-placeholder-bg {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--badge-light, #9E583D) 14%, #FAF7F2) 0%, #EFE8DC 100%);
+}
+
+.course-placeholder-grid {
+  background-image: linear-gradient(#fff 1px, transparent 1px), linear-gradient(to right, #fff 1px, transparent 1px);
+  background-size: 30px 30px;
+}
+
+[data-theme="light"] .course-placeholder-grid {
+  background-image: linear-gradient(rgba(24, 22, 19, 0.35) 1px, transparent 1px), linear-gradient(to right, rgba(24, 22, 19, 0.35) 1px, transparent 1px);
+  background-size: 30px 30px;
+}
+
+/* Inline Tiptap textStyle color spans normalized safely for Cream Light Mode */
+.editor-text-color {
+  color: var(--editor-color);
+}
+
+[data-theme="light"] .editor-text-color {
+  color: var(--editor-light-color, #2A2622);
 }
 
 /* Typography styles moved to app/styles/typography.css */

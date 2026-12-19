@@ -117,6 +117,8 @@ export const authOptions: NextAuthOptions = {
                 token.semester = (user as any).semester;
                 token.year = (user as any).year;
                 token.degree = (user as any).degree;
+                token.lastSyncedAt = Date.now();
+                return token;
             }
 
             // Client update() called
@@ -128,10 +130,18 @@ export const authOptions: NextAuthOptions = {
                 }
             }
 
-            // Sync with DB on every check
-            if (token.email) {
+            // Sync with DB only on explicit update() or after 5-minute TTL (avoids querying MongoDB on every session read)
+            const SYNC_TTL_MS = 5 * 60 * 1000;
+            const needsSync =
+                trigger === "update" ||
+                !token.lastSyncedAt ||
+                Date.now() - Number(token.lastSyncedAt) > SYNC_TTL_MS;
+
+            if (token.email && needsSync) {
                  await dbConnect();
-                 const dbUser = await User.findOne({ email: token.email });
+                 const dbUser = await User.findOne({ email: token.email })
+                   .select("name image roles isPremium isCourseRestricted university semester year degree")
+                   .lean();
                  if (dbUser) {
                      token.name = dbUser.name;
                      token.image = dbUser.image || "";
@@ -144,6 +154,7 @@ export const authOptions: NextAuthOptions = {
                      token.semester = dbUser.semester;
                      token.year = dbUser.year;
                      token.degree = dbUser.degree;
+                     token.lastSyncedAt = Date.now();
                  } else {
                      // User was deleted from DB! Destroy the session.
                      return null;

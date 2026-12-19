@@ -8,8 +8,12 @@ import Category from "@/models/Category";
 import Notification from "@/models/Notification";
 import { reviewPostWithAi } from "@/lib/ai";
 import { revalidatePath } from "next/cache";
+import { AI_FEATURES_ENABLED, disabledFeatureResponse } from "@/lib/features";
 
 export async function GET() {
+  if (!AI_FEATURES_ENABLED) {
+    return disabledFeatureResponse("AI Studio");
+  }
   try {
     const session = await getServerSession(authOptions);
     if (!session) {
@@ -58,6 +62,9 @@ export async function GET() {
 
 // POST: Trigger AI Review & Inspection of a pending post
 export async function POST(req: Request) {
+  if (!AI_FEATURES_ENABLED) {
+    return disabledFeatureResponse("AI Studio");
+  }
   try {
     const session = await getServerSession(authOptions);
     if (!session) {
@@ -114,6 +121,9 @@ export async function POST(req: Request) {
 
 // PATCH: 1-Click Approve Post from AI Studio
 export async function PATCH(req: Request) {
+  if (!AI_FEATURES_ENABLED) {
+    return disabledFeatureResponse("AI Studio");
+  }
   try {
     const session = await getServerSession(authOptions);
     if (!session) {

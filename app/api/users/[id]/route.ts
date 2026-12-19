@@ -7,6 +7,7 @@ import Collaboration from '@/models/Collaboration';
 import Notification from '@/models/Notification';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
+import { cleanupDeletedUserData } from '@/lib/userCleanup';
 
 // GET Public User Profile
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -14,8 +15,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const { id } = await params;
     await dbConnect();
 
-    // Fetch user but exclude sensitive fields like password
-    const user = await User.findById(id).select('-password');
+    // Fetch only safe public profile fields (exclude email, password, notification IDs, etc.)
+    const user = await User.findById(id)
+      .select('name username image bannerImage bio title qualification occupation degree university location socialLinks articleSignature roles isPremium createdAt')
+      .lean();
     
     if (!user) {
         return NextResponse.json({ error: 'User not found' }, { status: 404 });
@@ -40,7 +43,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     .lean();
 
     return NextResponse.json({
-        ...user.toObject(),
+        ...user,
+        _id: user._id.toString(),
         posts: posts.map(p => ({
             ...p,
             _id: p._id.toString(),
@@ -101,7 +105,10 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     
     // Super Admins can delete anyone (except themselves, handled above)
 
-    await User.findByIdAndDelete(id);
+    await Promise.all([
+      User.findByIdAndDelete(id),
+      cleanupDeletedUserData(id),
+    ]);
 
     return NextResponse.json({ message: 'User deleted successfully' });
   } catch (error: any) {

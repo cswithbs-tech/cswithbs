@@ -21,12 +21,12 @@ export const BlogCard = ({ post }: { post: BlogPost }) => {
     : false;
 
   return (
-    <div className="group flex flex-col overflow-hidden rounded-2xl bg-card border border-white/5 transition-all hover:border-accent/30 hover:shadow-lg hover:shadow-accent/5 max-w-full min-w-0 relative">
+    <div className="group flex flex-col overflow-hidden rounded-2xl bg-card border border-white/5 light:border-border light:shadow-sm transition-all hover:border-accent/30 hover:shadow-lg hover:shadow-accent/5 max-w-full min-w-0 relative">
       {/* NEW Badge */}
       {isNew && (
         <div className="absolute top-0 right-0 z-20">
-          <div className="bg-accent text-black text-[10px] font-black px-3 py-1 tracking-wider uppercase rounded-bl-xl shadow-[0_0_15px_rgba(var(--color-accent),0.5)] flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-black animate-pulse" /> NEW
+          <div className="bg-accent text-black light:text-accent-foreground text-[10px] font-black px-3 py-1 tracking-wider uppercase rounded-bl-xl shadow-[0_0_15px_rgba(var(--color-accent),0.5)] flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-black light:bg-accent-foreground animate-pulse" /> NEW
           </div>
         </div>
       )}
@@ -41,9 +41,9 @@ export const BlogCard = ({ post }: { post: BlogPost }) => {
             className="object-cover transition-transform duration-500 group-hover:scale-105"
           />
         ) : (
-          <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
+          <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 light:from-[#F2ECE2] light:to-[#E7DEC9] flex items-center justify-center">
             <svg
-              className="w-12 h-12 text-zinc-700 group-hover:text-zinc-600 transition-colors"
+              className="w-12 h-12 text-zinc-700 light:text-muted group-hover:text-zinc-600 transition-colors"
               fill="none"
               stroke="currentColor"
               viewBox="0 0 24 24"
@@ -57,7 +57,7 @@ export const BlogCard = ({ post }: { post: BlogPost }) => {
             </svg>
           </div>
         )}
-        <div className="absolute top-4 left-4 rounded-full bg-black/60 px-3 py-1 text-xs font-medium text-white backdrop-blur-md border border-white/10 z-10">
+        <div className="absolute top-4 left-4 rounded-full bg-black/60 light:bg-card/90 px-3 py-1 text-xs font-medium text-white light:text-foreground backdrop-blur-md border border-white/10 light:border-border z-10">
           {post.category}
         </div>
       </div>
@@ -70,15 +70,15 @@ export const BlogCard = ({ post }: { post: BlogPost }) => {
           <span>{post.views} views</span>
         </div>
 
-        <h3 className="mb-3 text-xl font-bold leading-tight text-white group-hover:text-accent transition-colors line-clamp-2">
+        <h3 className="mb-3 text-xl font-bold leading-tight text-white light:text-foreground group-hover:text-accent transition-colors line-clamp-2">
           <Link href={`/blog/${post.slug}`} title={post.title}>{post.title}</Link>
         </h3>
 
         <p className="mb-6 line-clamp-2 text-sm text-muted">{post.excerpt}</p>
 
-        <div className="mt-auto flex items-center justify-between border-t border-white/5 pt-4">
+        <div className="mt-auto flex items-center justify-between border-t border-white/5 light:border-border pt-4">
           <div className="flex items-center gap-2 text-sm text-muted">
-            <button className="flex items-center gap-1 hover:text-white transition-colors">
+            <button className="flex items-center gap-1 hover:text-white light:hover:text-foreground transition-colors">
               <svg
                 xmlns="http://www.w3.org/2000/svg"
                 fill="none"

@@ -6,6 +6,7 @@ import Notification from '@/models/Notification';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import { revalidatePath } from 'next/cache';
+import { pickAllowedFields } from '@/lib/security';
 
 export async function GET(
     request: Request,
@@ -15,9 +16,27 @@ export async function GET(
         const { id } = await params;
         await dbConnect();
         
-        const post = await Post.findById(id);
+        const post = await Post.findById(id).lean();
         if (!post) {
             return NextResponse.json({ error: "Post not found" }, { status: 404 });
+        }
+
+        const isScheduledLive =
+            post.status === "scheduled" &&
+            post.scheduledPublishDate &&
+            new Date(post.scheduledPublishDate) <= new Date();
+        const isLive = post.status === "published" || isScheduledLive;
+
+        if (!isLive) {
+            const session = await getServerSession(authOptions);
+            const user = session?.user as any;
+            const roles: string[] = Array.isArray(user?.roles) ? user.roles : [];
+            const isStaff = roles.some((r) => ["ADMIN", "SUPER_ADMIN", "WRITER", "EDITOR"].includes(r.toUpperCase()));
+            const isAuthor = user?.id && post.author?.toString() === user.id;
+
+            if (!session || (!isStaff && !isAuthor)) {
+                return NextResponse.json({ error: "Post not found" }, { status: 404 });
+            }
         }
 
         return NextResponse.json(post);
@@ -80,7 +99,15 @@ export async function PATCH(
         if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
         const { id } = await params;
-        const body = await request.json();
+        const rawBody = await request.json();
+        const allowedPostFields = [
+            'title', 'slug', 'excerpt', 'content', 'contentJson',
+            'category', 'language', 'image', 'author', 'tags',
+            'featured', 'status', 'scheduledPublishDate', 'isFreePreview',
+            'isRestricted', 'seoTitle', 'seoDescription', 'canonicalUrl',
+            'ogImage', 'noindex'
+        ] as const;
+        const body = pickAllowedFields<Record<string, any>>(rawBody, allowedPostFields);
         await dbConnect();
 
         const post = await Post.findById(id);

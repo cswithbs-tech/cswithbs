@@ -5,6 +5,7 @@ import dbConnect from "@/lib/db";
 import Subject from "@/models/Subject";
 import Chapter from "@/models/Chapter";
 import Note from "@/models/Note";
+import { AI_FEATURES_ENABLED, disabledFeatureResponse } from "@/lib/features";
 
 // Standard canonical university computer science modules for gap analysis
 const CANONICAL_SYLLABUS_TOPICS: Record<string, string[]> = {
@@ -47,6 +48,9 @@ const CANONICAL_SYLLABUS_TOPICS: Record<string, string[]> = {
 };
 
 export async function GET() {
+  if (!AI_FEATURES_ENABLED) {
+    return disabledFeatureResponse("AI Studio");
+  }
   try {
     const session = await getServerSession(authOptions);
     if (!session) {
@@ -136,6 +140,9 @@ export async function GET() {
 
 // POST: AI Curriculum Actions
 export async function POST(req: Request) {
+  if (!AI_FEATURES_ENABLED) {
+    return disabledFeatureResponse("AI Studio");
+  }
   try {
     const session = await getServerSession(authOptions);
     if (!session) {

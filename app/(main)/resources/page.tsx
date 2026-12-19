@@ -53,7 +53,7 @@ export default function ResourcesPage() {
     <div className="bg-background min-h-screen pt-24 pb-20">
       <Container>
          <div className="text-center max-w-2xl mx-auto mb-16">
-            <h1 className="text-4xl md:text-5xl font-bold text-white mb-6">
+            <h1 className="text-4xl md:text-5xl font-bold text-white light:text-foreground mb-6">
                 Knowledge Hub
             </h1>
             <p className="text-muted text-lg">

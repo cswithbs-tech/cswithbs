@@ -96,12 +96,12 @@ export function NoteResources({
       {/* Sleek section label */}
       <div className="flex items-center justify-between gap-3 mb-3 px-1">
         <div className="flex items-center gap-2">
-          <BookOpen className="w-3.5 h-3.5 text-zinc-400" />
-          <span className="text-xs font-semibold tracking-wider uppercase text-zinc-300">
+          <BookOpen className="w-3.5 h-3.5 text-zinc-400 light:text-muted" />
+          <span className="text-xs font-semibold tracking-wider uppercase text-zinc-300 light:text-foreground">
             Study Material {resources.length > 1 ? `(${resources.length})` : ""}
           </span>
         </div>
-        <span className="text-[11px] text-zinc-500 font-mono hidden sm:inline">
+        <span className="text-[11px] text-zinc-500 light:text-muted font-mono hidden sm:inline">
           Official Lesson PDF
         </span>
       </div>
@@ -117,27 +117,27 @@ export function NoteResources({
           return (
             <div
               key={idx}
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 px-4 py-3 sm:py-3.5 rounded-xl bg-zinc-900/50 hover:bg-zinc-900/90 border border-white/10 hover:border-white/20 transition-all duration-200 group"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 px-4 py-3 sm:py-3.5 rounded-xl bg-zinc-900/50 light:bg-card hover:bg-zinc-900/90 light:hover:bg-card border border-white/10 light:border-border hover:border-white/20 light:hover:border-accent/40 light:shadow-sm transition-all duration-200 group"
             >
               {/* Left File Metadata */}
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                <div className="w-9 h-9 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 light:text-red-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
                   <FileText className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <h4 className="text-[13px] sm:text-sm font-semibold text-white truncate group-hover:text-zinc-100">
+                    <h4 className="text-[13px] sm:text-sm font-semibold text-white light:text-foreground truncate group-hover:text-zinc-100 light:group-hover:text-accent">
                       {res.title}
                     </h4>
                     {res.isPremium && (
-                      <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                      <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 light:text-amber-700 border border-amber-500/30">
                         <Sparkles className="w-2.5 h-2.5" />
                         Premium
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 mt-0.5">
-                    <span className="text-red-400 font-mono font-bold uppercase text-[10px]">
+                  <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 light:text-muted mt-0.5">
+                    <span className="text-red-400 light:text-red-600 font-mono font-bold uppercase text-[10px]">
                       {res.type || "PDF"}
                     </span>
                     <span>•</span>
@@ -151,13 +151,13 @@ export function NoteResources({
                 {isLockedByAuth ? (
                   <Link
                     href={`/login?callbackUrl=${encodeURIComponent(typeof window !== "undefined" ? window.location.pathname : "")}`}
-                    className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white/10 hover:bg-white/15 text-zinc-200 hover:text-white border border-white/10 flex items-center gap-1.5 transition-all shadow-sm"
+                    className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white/10 light:bg-surface-elevated hover:bg-white/15 light:hover:bg-border/50 text-zinc-200 light:text-foreground hover:text-white border border-white/10 light:border-border flex items-center gap-1.5 transition-all shadow-sm"
                   >
-                    <Lock className="w-3.5 h-3.5 text-zinc-400" />
+                    <Lock className="w-3.5 h-3.5 text-zinc-400 light:text-muted" />
                     <span>Login to Download</span>
                   </Link>
                 ) : isLockedByPremium ? (
-                  <div className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20 flex items-center gap-1.5">
+                  <div className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/10 text-amber-400 light:text-amber-700 border border-amber-500/20 flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>Premium Only</span>
                   </div>
@@ -168,10 +168,10 @@ export function NoteResources({
                       href={res.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1.5 transition-all"
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-300 light:text-foreground hover:text-white light:hover:text-foreground bg-white/5 light:bg-surface-elevated hover:bg-white/10 light:hover:bg-border/60 border border-white/10 light:border-border flex items-center gap-1.5 transition-all"
                       title="Preview PDF in new tab"
                     >
-                      <ExternalLink className="w-3.5 h-3.5 text-zinc-400" />
+                      <ExternalLink className="w-3.5 h-3.5 text-zinc-400 light:text-muted" />
                       <span>Preview</span>
                     </a>
 
@@ -180,7 +180,7 @@ export function NoteResources({
                       type="button"
                       onClick={() => handleDownload(res.url, res.title)}
                       disabled={isDownloading}
-                      className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-black bg-accent hover:bg-accent/90 disabled:opacity-60 shadow-sm flex items-center gap-1.5 transition-all active:scale-95"
+                      className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-black light:text-accent-foreground bg-accent hover:bg-accent/90 disabled:opacity-60 shadow-sm flex items-center gap-1.5 transition-all active:scale-95"
                       title="Download PDF file"
                     >
                       {isDownloading ? (

@@ -5,7 +5,7 @@ export interface IPostRevision extends Document {
   title: string;
   excerpt: string;
   content: string; // Legacy/Fallback
-  contentJson?: any; // The important part
+  contentJson?: Record<string, unknown>; // The important part
   author: mongoose.Types.ObjectId; // Who made the edit (or who was the author at the time)
   tags: string[];
   image: string;
@@ -25,6 +25,8 @@ const PostRevisionSchema: Schema = new Schema(
   },
   { timestamps: true } // This gives us createdAt automatically
 );
+
+PostRevisionSchema.index({ postId: 1, createdAt: -1 });
 
 // Prevent overwrite in dev
 export default mongoose.models.PostRevision ||

@@ -4,14 +4,22 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import dbConnect from "@/lib/db";
 import Collaboration from "@/models/Collaboration";
 import User from "@/models/User";
+import { revalidatePath } from "next/cache";
 
 // GET all collaborations
 export async function GET(req: NextRequest) {
   try {
     await dbConnect();
-    const collaborations = await Collaboration.find({})
-      .populate("student", "name email image username")
+    const session = await getServerSession(authOptions);
+    const roles: string[] = Array.isArray((session?.user as any)?.roles) ? (session?.user as any).roles : [];
+    const isStaff = roles.some((r) => ["ADMIN", "SUPER_ADMIN", "WRITER"].includes(r.toUpperCase()));
+
+    const query = isStaff ? {} : { status: "published" as const };
+
+    const collaborations = await Collaboration.find(query)
+      .populate("student", "name image username")
       .sort({ createdAt: -1 })
+      .limit(100)
       .lean();
     return NextResponse.json(collaborations, { status: 200 });
   } catch (error: any) {
@@ -73,6 +81,9 @@ export async function POST(req: NextRequest) {
       isFeatured: isFeatured || false,
     });
 
+    revalidatePath("/research");
+    revalidatePath("/research/collaborations");
+    revalidatePath("/");
     return NextResponse.json(newCollaboration, { status: 201 });
   } catch (error: any) {
     console.error("Error creating collaboration:", error);

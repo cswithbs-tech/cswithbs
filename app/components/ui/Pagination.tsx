@@ -90,7 +90,7 @@ export const Pagination = ({
           <button
             onClick={() => handlePageChange(currentPage - 1)}
             disabled={currentPage <= 1}
-            className="px-4 py-2 rounded-lg bg-zinc-900 border border-white/10 text-white text-sm hover:bg-white/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="px-4 py-2 rounded-lg bg-zinc-900 light:bg-card border border-white/10 light:border-border text-white light:text-foreground text-sm hover:bg-white/10 light:hover:bg-surface-elevated disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             Previous
           </button>
@@ -104,8 +104,8 @@ export const Pagination = ({
                   onClick={() => handlePageChange(page)}
                   className={`w-10 h-10 rounded-lg text-sm font-medium transition-colors border ${
                     currentPage === page
-                      ? "bg-accent text-black border-accent"
-                      : "bg-transparent text-zinc-400 border-transparent hover:text-white hover:bg-white/5"
+                      ? "bg-accent text-black light:text-accent-foreground border-accent"
+                      : "bg-transparent text-zinc-400 light:text-muted border-transparent hover:text-white light:hover:text-foreground hover:bg-white/5 light:hover:bg-surface-elevated"
                   }`}
                 >
                   {page}
@@ -113,7 +113,7 @@ export const Pagination = ({
               ) : (
                 <span
                   key={index}
-                  className="w-10 h-10 flex items-center justify-center text-zinc-600"
+                  className="w-10 h-10 flex items-center justify-center text-zinc-600 light:text-muted"
                 >
                   ...
                 </span>
@@ -125,7 +125,7 @@ export const Pagination = ({
           <button
             onClick={() => handlePageChange(currentPage + 1)}
             disabled={currentPage >= totalPages}
-            className="px-4 py-2 rounded-lg bg-zinc-900 border border-white/10 text-white text-sm hover:bg-white/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="px-4 py-2 rounded-lg bg-zinc-900 light:bg-card border border-white/10 light:border-border text-white light:text-foreground text-sm hover:bg-white/10 light:hover:bg-surface-elevated disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             Next
           </button>
@@ -135,14 +135,14 @@ export const Pagination = ({
       )}
 
       {/* Limit Selector */}
-      <div className="flex-1 flex justify-end w-full sm:w-auto border-t border-white/5 sm:border-0 pt-4 sm:pt-0">
+      <div className="flex-1 flex justify-end w-full sm:w-auto border-t border-white/5 light:border-border sm:border-0 pt-4 sm:pt-0">
         {showLimitSelector && (
-          <div className="flex items-center justify-between sm:justify-end w-full gap-2 text-sm text-zinc-400">
+          <div className="flex items-center justify-between sm:justify-end w-full gap-2 text-sm text-zinc-400 light:text-muted">
             <span className="font-medium">Rows per page:</span>
             <select
               value={currentLimit}
               onChange={handleLimitChange}
-              className="bg-zinc-900 border border-white/10 text-white rounded-lg px-2 py-1.5 focus:outline-none focus:border-accent transition-colors appearance-none cursor-pointer"
+              className="bg-zinc-900 light:bg-card border border-white/10 light:border-border text-white light:text-foreground rounded-lg px-2 py-1.5 focus:outline-none focus:border-accent transition-colors appearance-none cursor-pointer"
               style={{ backgroundImage: "url(\"data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e\")", backgroundPosition: "right 0.2rem center", backgroundRepeat: "no-repeat", backgroundSize: "1.5em 1.5em", paddingRight: "2rem" }}
             >
               {limitOptions.map(opt => (

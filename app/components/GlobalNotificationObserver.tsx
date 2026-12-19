@@ -49,27 +49,27 @@ export function GlobalNotificationObserver() {
 
   const typeConfig = {
     info: {
-      border: "border-blue-500/50",
-      bg: "bg-blue-500/10",
-      icon: <Info size={16} className="text-blue-400" />,
+      border: "border-blue-500/50 light:border-blue-500/30",
+      bg: "bg-blue-500/10 light:bg-card/95",
+      icon: <Info size={16} className="text-blue-400 light:text-blue-600" />,
       dot: "bg-blue-400"
     },
     warning: {
-      border: "border-amber-500/50",
-      bg: "bg-amber-500/10",
-      icon: <AlertTriangle size={16} className="text-amber-400" />,
+      border: "border-amber-500/50 light:border-amber-500/35",
+      bg: "bg-amber-500/10 light:bg-card/95",
+      icon: <AlertTriangle size={16} className="text-amber-400 light:text-amber-600" />,
       dot: "bg-amber-400"
     },
     success: {
-      border: "border-emerald-500/50",
-      bg: "bg-emerald-500/10",
-      icon: <CheckCircle size={16} className="text-emerald-400" />,
+      border: "border-emerald-500/50 light:border-emerald-500/30",
+      bg: "bg-emerald-500/10 light:bg-card/95",
+      icon: <CheckCircle size={16} className="text-emerald-400 light:text-emerald-600" />,
       dot: "bg-emerald-400"
     },
     error: {
-      border: "border-rose-500/50",
-      bg: "bg-rose-500/10",
-      icon: <AlertTriangle size={16} className="text-rose-400" />,
+      border: "border-rose-500/50 light:border-rose-500/30",
+      bg: "bg-rose-500/10 light:bg-card/95",
+      icon: <AlertTriangle size={16} className="text-rose-400 light:text-rose-600" />,
       dot: "bg-rose-400"
     },
   };
@@ -85,26 +85,26 @@ export function GlobalNotificationObserver() {
             animate={{ y: 0, opacity: 1, scale: 1 }}
             exit={{ y: -20, opacity: 0, scale: 0.95 }}
             transition={{ type: "spring", stiffness: 400, damping: 25 }}
-            className={`pointer-events-auto flex items-center gap-3 px-4 py-2.5 rounded-full border shadow-2xl backdrop-blur-xl ${config.border} ${config.bg} max-w-2xl w-auto overflow-hidden relative group`}
+            className={`pointer-events-auto flex items-center gap-3 px-4 py-2.5 rounded-full border shadow-2xl light:shadow-lg backdrop-blur-xl ${config.border} ${config.bg} max-w-2xl w-auto overflow-hidden relative group`}
           >
             {/* Shimmer Effect */}
             <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/5 to-transparent -translate-x-full animate-[shimmer_2s_infinite] pointer-events-none" />
             
-            <div className="flex items-center justify-center w-8 h-8 rounded-full bg-black/20 shrink-0 relative">
+            <div className="flex items-center justify-center w-8 h-8 rounded-full bg-black/20 light:bg-surface-elevated shrink-0 relative">
                <div className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full animate-ping ${config.dot}`} />
                <div className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ${config.dot}`} />
-               <BellRing size={14} className="text-white/80" />
+               <BellRing size={14} className="text-white/80 light:text-foreground" />
             </div>
             
-            <p className="text-sm font-medium text-white/90 truncate max-w-xs md:max-w-md">
+            <p className="text-sm font-medium text-white/90 light:text-foreground truncate max-w-xs md:max-w-md">
               {notification.message}
             </p>
             
-            <div className="w-px h-6 bg-white/10 mx-1" />
+            <div className="w-px h-6 bg-white/10 light:bg-border mx-1" />
             
             <button
               onClick={handleDismiss}
-              className="text-white/50 hover:text-white hover:bg-white/10 p-1.5 rounded-full transition-all flex-shrink-0"
+              className="text-white/50 light:text-muted hover:text-white light:hover:text-foreground hover:bg-white/10 light:hover:bg-surface-elevated p-1.5 rounded-full transition-all flex-shrink-0"
               aria-label="Dismiss notification"
             >
               <X size={16} />

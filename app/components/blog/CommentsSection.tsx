@@ -76,10 +76,10 @@ export const CommentsSection = ({
   };
 
   return (
-    <section className="mt-16 border-t border-white/5 pt-10 max-w-3xl mx-auto">
-      <h3 className="text-2xl font-bold text-white mb-8">
+    <section className="mt-16 border-t border-white/5 light:border-border pt-10 max-w-3xl mx-auto">
+      <h3 className="text-2xl font-bold text-white light:text-foreground mb-8">
         Comments{" "}
-        <span className="text-zinc-500 text-lg font-normal">
+        <span className="text-zinc-500 light:text-muted text-lg font-normal">
           ({comments.length})
         </span>
       </h3>
@@ -88,17 +88,17 @@ export const CommentsSection = ({
       <div className="mb-12">
         {isClosed ? (
           <div className="bg-amber-500/10 rounded-xl p-6 border border-amber-500/20 text-center">
-            <p className="text-amber-400 text-sm font-medium">
+            <p className="text-amber-400 light:text-amber-700 text-sm font-medium">
               Comments on this post have been closed due to its age.
             </p>
           </div>
         ) : session ? (
           <form
             onSubmit={handleSubmit}
-            className="bg-white/5 rounded-xl p-6 border border-white/5"
+            className="bg-white/5 light:bg-card rounded-xl p-6 border border-white/5 light:border-border"
           >
             <div className="flex gap-4">
-              <div className="h-10 w-10 rounded-full bg-zinc-800 flex-shrink-0 overflow-hidden">
+              <div className="h-10 w-10 rounded-full bg-zinc-800 light:bg-surface-elevated flex-shrink-0 overflow-hidden">
                 {session.user?.image ? (
                   <img
                     src={session.user.image}
@@ -106,20 +106,20 @@ export const CommentsSection = ({
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <div className="h-full w-full flex items-center justify-center text-white text-xs">
+                  <div className="h-full w-full flex items-center justify-center text-white light:text-foreground text-xs">
                     {session.user?.name?.charAt(0)}
                   </div>
                 )}
               </div>
               <div className="flex-1">
                 <textarea
-                  className="w-full bg-transparent border-0 text-white placeholder:text-zinc-500 focus:ring-0 resize-none h-24 p-0 text-base"
+                  className="w-full bg-transparent border-0 text-white light:text-foreground placeholder:text-zinc-500 light:placeholder:text-muted focus:ring-0 focus:outline-none resize-none h-24 p-0 text-base"
                   placeholder="Share your thoughts..."
                   value={newComment}
                   onChange={(e) => setNewComment(e.target.value)}
                 />
-                <div className="flex justify-between items-center mt-4 border-t border-white/5 pt-4">
-                  <span className="text-xs text-zinc-500">
+                <div className="flex justify-between items-center mt-4 border-t border-white/5 light:border-border pt-4">
+                  <span className="text-xs text-zinc-500 light:text-muted">
                     Be respectful and constructive.
                   </span>
                   <Button
@@ -134,11 +134,11 @@ export const CommentsSection = ({
             </div>
           </form>
         ) : (
-          <div className="bg-white/5 rounded-xl p-8 text-center border border-white/5">
-            <h4 className="text-lg font-bold text-white mb-2">
+          <div className="bg-white/5 light:bg-card rounded-xl p-8 text-center border border-white/5 light:border-border">
+            <h4 className="text-lg font-bold text-white light:text-foreground mb-2">
               Join the conversation
             </h4>
-            <p className="text-zinc-400 mb-6">
+            <p className="text-zinc-400 light:text-muted mb-6">
               Sign in to share your thoughts and interact with other readers.
             </p>
             <div className="flex justify-center gap-4">
@@ -156,13 +156,13 @@ export const CommentsSection = ({
       {/* Comments List */}
       <div className="space-y-8">
         {loading ? (
-          <div className="text-center text-zinc-500 py-10">
+          <div className="text-center text-zinc-500 light:text-muted py-10">
             Loading comments...
           </div>
         ) : comments.length > 0 ? (
           comments.map((comment) => (
             <div key={comment._id} className="flex gap-4 group">
-              <div className="h-10 w-10 rounded-full bg-zinc-800 flex-shrink-0 overflow-hidden ring-2 ring-white/5">
+              <div className="h-10 w-10 rounded-full bg-zinc-800 light:bg-surface-elevated flex-shrink-0 overflow-hidden ring-2 ring-white/5 light:ring-border">
                 {comment.author.image &&
                 comment.author.image.startsWith("http") ? (
                   <img
@@ -171,14 +171,14 @@ export const CommentsSection = ({
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <div className="h-full w-full flex items-center justify-center text-white text-xs">
+                  <div className="h-full w-full flex items-center justify-center text-white light:text-foreground text-xs">
                     {comment.author.name.charAt(0)}
                   </div>
                 )}
               </div>
               <div className="flex-1">
                 <div className="flex items-center gap-2 mb-1">
-                  <span className="font-bold text-white text-sm">
+                  <span className="font-bold text-white light:text-foreground text-sm">
                     {comment.author.name}
                   </span>
                   {comment.author.role?.includes("ADMIN") && (
@@ -186,7 +186,7 @@ export const CommentsSection = ({
                       Admin
                     </span>
                   )}
-                  <span className="text-zinc-500 text-xs">
+                  <span className="text-zinc-500 light:text-muted text-xs">
                     •{" "}
                     {new Date(comment.createdAt).toLocaleDateString(undefined, {
                       month: "short",
@@ -194,7 +194,7 @@ export const CommentsSection = ({
                     })}
                   </span>
                 </div>
-                <div className="text-zinc-300 text-sm leading-relaxed">
+                <div className="text-zinc-300 light:text-[#37332E] text-sm leading-relaxed">
                   {comment.content}
                 </div>
               </div>
@@ -202,7 +202,7 @@ export const CommentsSection = ({
           ))
         ) : (
           <div className="text-center py-10">
-            <p className="text-zinc-500 italic">
+            <p className="text-zinc-500 light:text-muted italic">
               No comments yet. Be the first to share your thoughts!
             </p>
           </div>

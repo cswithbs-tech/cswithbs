@@ -10,9 +10,7 @@ import Category from "@/models/Category";
 import User from "@/models/User"; // Required for population
 import { JoinCommunityCard } from "@/app/components/blog/JoinCommunityCard";
 import { NewsletterForm } from "@/app/components/NewsletterForm";
-import Subscriber from "@/models/Subscriber";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { escapeRegex } from "@/lib/security";
 
 import { Metadata } from "next";
 
@@ -106,10 +104,11 @@ async function getBlogData(searchParams: {
     // 3. Build Query
     const query: any = { ...publishedFilter };
     if (searchParams.q) {
+      const safeQ = escapeRegex(searchParams.q.slice(0, 100));
       query.$or = [
-        { title: { $regex: searchParams.q, $options: "i" } },
-        { content: { $regex: searchParams.q, $options: "i" } },
-        { excerpt: { $regex: searchParams.q, $options: "i" } },
+        { title: { $regex: safeQ, $options: "i" } },
+        { content: { $regex: safeQ, $options: "i" } },
+        { excerpt: { $regex: safeQ, $options: "i" } },
       ];
     }
 
@@ -252,19 +251,6 @@ export default async function BlogPage(props: {
     error,
   } = await getBlogData(searchParams);
 
-  const session = await getServerSession(authOptions);
-  let initialEmail = "";
-  let isSubscribed = false;
-
-  if (session?.user?.email) {
-    initialEmail = session.user.email;
-    await dbConnect();
-    const sub = await Subscriber.findOne({ email: initialEmail });
-    if (sub) {
-      isSubscribed = true;
-    }
-  }
-
   // Logic to get some tags/categories for the sidebar cloud - use real ACTIVE categories
   const popularTags = categoriesForClient
     .filter((c) => (c as any).isActive)
@@ -281,10 +267,10 @@ export default async function BlogPage(props: {
         <div className="bg-accent/10 border-b border-accent/20">
           <Container className="py-2 flex items-center justify-between text-xs md:text-sm">
             <div className="flex items-center gap-3">
-              <span className="bg-accent text-black font-bold px-2 py-0.5 rounded text-[10px] uppercase tracking-wider">
+              <span className="bg-accent text-black light:text-accent-foreground font-bold px-2 py-0.5 rounded text-[10px] uppercase tracking-wider">
                 New
               </span>
-              <span className="text-white truncate max-w-[200px] md:max-w-none">
+              <span className="text-white light:text-foreground truncate max-w-[200px] md:max-w-none">
                 {latestBreaking.title}
               </span>
             </div>
@@ -301,34 +287,34 @@ export default async function BlogPage(props: {
       <Container className="pb-20">
         {/* 2. Static Editorial Hero (Industry Standard) */}
         {!isFiltering && currentPage === 1 && (
-          <section className="py-12 md:py-20 border-b border-white/5">
+          <section className="py-12 md:py-20 border-b border-white/5 light:border-border">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
               <div className="space-y-6">
-                <h1 className="text-5xl md:text-7xl font-black text-white leading-tight font-display tracking-tight">
+                <h1 className="text-5xl md:text-7xl font-black text-white light:text-foreground leading-tight font-display tracking-tight">
                   The <br />
-                  <span className="text-transparent bg-clip-text bg-gradient-to-r from-accent to-white">
+                  <span className="text-transparent bg-clip-text bg-gradient-to-r from-accent to-white light:from-accent light:to-[#4A433B]">
                     CSwithBS
                   </span>
                 </h1>
-                <p className="text-lg md:text-xl text-zinc-400 leading-relaxed max-w-lg">
+                <p className="text-lg md:text-xl text-zinc-400 light:text-muted leading-relaxed max-w-lg">
                   Explaining the complex world of Computer Science, Software Engineering, and Tech Culture. Unpacking the future of coding, one story at a time.
                 </p>
                 <div className="flex items-center gap-4 pt-4">
                   <Link
                     href="/about"
-                    className="px-6 py-3 bg-white text-black font-bold rounded-full hover:bg-zinc-200 transition-colors"
+                    className="px-6 py-3 bg-white text-black light:bg-accent light:text-accent-foreground font-bold rounded-full hover:bg-zinc-200 light:hover:bg-accent-hover transition-colors"
                   >
                     Our Mission
                   </Link>
                   <Link
                     href="/blog?sort=popular"
-                    className="px-6 py-3 border border-white/20 text-white font-medium rounded-full hover:bg-white/10 transition-colors"
+                    className="px-6 py-3 border border-white/20 light:border-border text-white light:text-foreground font-medium rounded-full hover:bg-white/10 light:hover:bg-surface-elevated transition-colors"
                   >
                     Popular Reads
                   </Link>
                 </div>
               </div>
-              <div className="relative h-[300px] md:h-[400px] w-full rounded-2xl overflow-hidden shadow-2xl border border-white/10">
+              <div className="relative h-[300px] md:h-[400px] w-full rounded-2xl overflow-hidden shadow-2xl border border-white/10 light:border-border">
                 <Image
                   src={HERO_IMAGE_URL}
                   alt="Abstract Knowledge"
@@ -336,7 +322,7 @@ export default async function BlogPage(props: {
                   className="object-cover hover:scale-105 transition-transform duration-1000"
                   priority
                 />
-                <div className="absolute inset-0 bg-gradient-to-tr from-black/60 to-transparent pointer-events-none" />
+                <div className="absolute inset-0 bg-gradient-to-tr from-black/60 to-transparent pointer-events-none light:hidden" />
               </div>
             </div>
           </section>
@@ -349,21 +335,21 @@ export default async function BlogPage(props: {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 mt-12">
             {/* Feed */}
             <div className="lg:col-span-8 space-y-10">
-              <div className="flex items-center justify-between pb-6 border-b border-white/10">
-                <h2 className="text-2xl font-bold text-white flex items-center gap-2">
+              <div className="flex items-center justify-between pb-6 border-b border-white/10 light:border-border">
+                <h2 className="text-2xl font-bold text-white light:text-foreground flex items-center gap-2">
                   <span className="w-2 h-8 bg-accent rounded-sm"></span>
                   <span className="w-2 h-8 bg-accent rounded-sm"></span>
                   {filterLabel ||
                     (isFiltering ? "Search Results" : "Latest Articles")}
                 </h2>
-                <span className="text-zinc-500 text-sm">
+                <span className="text-zinc-500 light:text-muted text-sm">
                   Page {currentPage} of {totalPages || 1}
                 </span>
               </div>
 
               {feedPosts.length === 0 ? (
-                <div className="py-20 text-center border bg-white/5 border-white/10 rounded-2xl">
-                  <p className="text-zinc-400">
+                <div className="py-20 text-center border bg-white/5 light:bg-card border-white/10 light:border-border rounded-2xl">
+                  <p className="text-zinc-400 light:text-muted">
                     {error
                       ? "Unable to load articles."
                       : "No articles found matching your criteria."}
@@ -382,8 +368,8 @@ export default async function BlogPage(props: {
                   <div className="grid grid-cols-1 gap-8">
                     {feedPosts.map((post: any) => (
                       <Link key={post._id} href={`/blog/${post.slug}`}>
-                        <div className="flex flex-col md:flex-row gap-6 group cursor-pointer bg-transparent border-b border-white/5 pb-8 hover:border-accent/30 transition-all">
-                          <div className="relative w-full md:w-72 h-52 rounded-xl overflow-hidden shrink-0 bg-zinc-800">
+                        <div className="flex flex-col md:flex-row gap-6 group cursor-pointer bg-transparent border-b border-white/5 light:border-border pb-8 hover:border-accent/30 transition-all">
+                          <div className="relative w-full md:w-72 h-52 rounded-xl overflow-hidden shrink-0 bg-zinc-800 light:bg-surface-elevated">
                             <Image
                               src={post.image}
                               alt={post.title}
@@ -392,7 +378,7 @@ export default async function BlogPage(props: {
                             />
                           </div>
                           <div className="flex-1 py-1 flex flex-col justify-center">
-                            <div className="flex items-center gap-3 text-xs text-zinc-500 mb-3">
+                            <div className="flex items-center gap-3 text-xs text-zinc-500 light:text-muted mb-3">
                               <span className="text-accent font-bold uppercase tracking-wider">
                                 {post.category}
                               </span>
@@ -400,13 +386,13 @@ export default async function BlogPage(props: {
                                 {new Date(post.createdAt).toLocaleDateString()}
                               </span>
                             </div>
-                            <h3 className="text-2xl md:text-3xl font-bold text-white mb-3 leading-tight group-hover:text-accent transition-colors font-display">
+                            <h3 className="text-2xl md:text-3xl font-bold text-white light:text-foreground mb-3 leading-tight group-hover:text-accent transition-colors font-display">
                               {post.title}
                             </h3>
-                            <p className="text-zinc-400 text-sm leading-relaxed mb-4 line-clamp-2">
+                            <p className="text-zinc-400 light:text-muted text-sm leading-relaxed mb-4 line-clamp-2">
                               {post.excerpt}
                             </p>
-                            <div className="flex items-center gap-4 text-xs font-medium text-zinc-500">
+                            <div className="flex items-center gap-4 text-xs font-medium text-zinc-500 light:text-muted">
                               <span>Read Article</span>
                               <span>•</span>
                               <span>{post.likes} likes</span>
@@ -427,17 +413,17 @@ export default async function BlogPage(props: {
             <aside className="lg:col-span-4 space-y-10">
               <div className="sticky top-24 space-y-10">
                 {/* 1. Newsletter Card */}
-                <div className="bg-gradient-to-br from-[#1A1A1A] to-[#0A0A0A] border border-white/10 rounded-3xl p-8 relative overflow-hidden group shadow-xl">
+                <div className="bg-gradient-to-br from-[#1A1A1A] to-[#0A0A0A] light:from-[#FFFDF9] light:to-[#F3EDE3] border border-white/10 light:border-border rounded-3xl p-8 relative overflow-hidden group shadow-xl light:shadow-sm">
                   {/* ... Newsletter content ... */}
                   <div className="absolute top-0 right-0 w-40 h-40 bg-accent/10 rounded-full blur-3xl -mr-20 -mt-20 group-hover:bg-accent/20 transition-colors"></div>
-                  <h3 className="text-xl font-bold text-white mb-3 font-display">
+                  <h3 className="text-xl font-bold text-white light:text-foreground mb-3 font-display">
                     CSwithBS Weekly
                   </h3>
-                  <p className="text-sm text-zinc-400 mb-6 leading-relaxed">
+                  <p className="text-sm text-zinc-400 light:text-muted mb-6 leading-relaxed">
                     Join 10,000+ readers getting our best stories on programming,
                     software design, and tech delivered every Sunday.
                   </p>
-                  <NewsletterForm variant="sidebar" initialEmail={initialEmail} isSubscribed={isSubscribed} source="blog" />
+                  <NewsletterForm variant="sidebar" source="blog" />
                 </div>
 
                 {/* 1.5. Join Community Card */}
@@ -445,7 +431,7 @@ export default async function BlogPage(props: {
 
                 {/* 2. Popular Topics Cloud (New) */}
                 <div>
-                  <h3 className="font-bold text-white uppercase tracking-wider text-xs mb-6 border-l-2 border-accent pl-3">
+                  <h3 className="font-bold text-white light:text-foreground uppercase tracking-wider text-xs mb-6 border-l-2 border-accent pl-3">
                     Discover Topics
                   </h3>
                   <div className="flex flex-wrap gap-2">
@@ -453,7 +439,7 @@ export default async function BlogPage(props: {
                       <Link
                         key={tag}
                         href={`/blog?category=${tag}`}
-                        className="text-xs font-medium text-zinc-400 bg-white/5 hover:bg-white/10 hover:text-white px-3 py-1.5 rounded-full border border-white/5 transition-colors"
+                        className="text-xs font-medium text-zinc-400 light:text-muted bg-white/5 light:bg-card hover:bg-white/10 light:hover:bg-surface-elevated hover:text-white light:hover:text-foreground px-3 py-1.5 rounded-full border border-white/5 light:border-border transition-colors"
                       >
                         {tag}
                       </Link>
@@ -463,7 +449,7 @@ export default async function BlogPage(props: {
 
                 {/* 3. Trending/Editor's Picks (Visual Refresh) */}
                 <div>
-                  <h3 className="font-bold text-white uppercase tracking-wider text-xs mb-6 border-l-2 border-accent pl-3">
+                  <h3 className="font-bold text-white light:text-foreground uppercase tracking-wider text-xs mb-6 border-l-2 border-accent pl-3">
                     Trending Now
                   </h3>
                   <div className="space-y-6">
@@ -471,16 +457,16 @@ export default async function BlogPage(props: {
                       <Link
                         key={pick._id}
                         href={`/blog/${pick.slug}`}
-                        className="flex gap-4 group items-start p-3 -mx-3 rounded-xl hover:bg-white/5 transition-colors"
+                        className="flex gap-4 group items-start p-3 -mx-3 rounded-xl hover:bg-white/5 light:hover:bg-surface-elevated transition-colors"
                       >
-                        <span className="text-4xl font-black text-white/10 group-hover:text-accent/50 font-display -mt-2 transition-colors">
+                        <span className="text-4xl font-black text-white/10 light:text-[#181613]/15 group-hover:text-accent/50 font-display -mt-2 transition-colors">
                           0{index + 1}
                         </span>
                         <div>
                           <span className="text-[10px] text-accent font-bold uppercase tracking-wider mb-1 block">
                             {pick.categoryName}
                           </span>
-                          <h4 className="text-sm font-bold text-white group-hover:text-accent transition-colors leading-snug">
+                          <h4 className="text-sm font-bold text-white light:text-foreground group-hover:text-accent transition-colors leading-snug">
                             {pick.title}
                           </h4>
                         </div>

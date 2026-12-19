@@ -4,8 +4,12 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import dbConnect from "@/lib/db";
 import AiConversation from "@/models/AiConversation";
 import AiMessage from "@/models/AiMessage";
+import { AI_FEATURES_ENABLED, disabledFeatureResponse } from "@/lib/features";
 
 export async function GET() {
+  if (!AI_FEATURES_ENABLED) {
+    return disabledFeatureResponse("AI Studio");
+  }
   try {
     const session = await getServerSession(authOptions);
     if (!session) {
@@ -37,6 +41,9 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  if (!AI_FEATURES_ENABLED) {
+    return disabledFeatureResponse("AI Studio");
+  }
   try {
     const session = await getServerSession(authOptions);
     if (!session) {
@@ -83,6 +90,9 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  if (!AI_FEATURES_ENABLED) {
+    return disabledFeatureResponse("AI Studio");
+  }
   try {
     const session = await getServerSession(authOptions);
     if (!session) {

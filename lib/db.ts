@@ -1,8 +1,13 @@
 import mongoose from 'mongoose';
-// Ensure models are registered to avoid MissingSchemaError when populating in Vercel
+// Ensure core models are registered to avoid MissingSchemaError when populating in serverless cold starts
 import '@/models/Post';
 import '@/models/Category';
 import '@/models/User';
+import '@/models/Subject';
+import '@/models/Chapter';
+import '@/models/Note';
+import '@/models/Collaboration';
+import '@/models/Setting';
 
 
 const MONGODB_URI = process.env.MONGODB_URI;

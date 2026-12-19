@@ -4,6 +4,7 @@ import Subject from '@/models/Subject';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import Notification from '@/models/Notification';
+import { revalidatePath } from 'next/cache';
 
 // GET - list all subjects
 export async function GET() {
@@ -56,6 +57,9 @@ export async function POST(request: Request) {
             console.error("Failed to auto-broadcast subject notification:", notifError);
         }
 
+        revalidatePath('/courses');
+        revalidatePath('/courses/all');
+        revalidatePath('/');
         return NextResponse.json({ ...subject.toObject(), _id: subject._id.toString() }, { status: 201 });
     } catch (error: any) {
         if (error.code === 11000) {

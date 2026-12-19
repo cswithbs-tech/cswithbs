@@ -23,4 +23,6 @@ const ContactSchema: Schema = new Schema(
   { timestamps: true }
 );
 
+ContactSchema.index({ read: 1, createdAt: -1 });
+
 export default mongoose.models.Contact || mongoose.model<IContact>('Contact', ContactSchema);

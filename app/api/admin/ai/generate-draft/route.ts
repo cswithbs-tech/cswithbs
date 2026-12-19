@@ -4,8 +4,13 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { generateAiDraft } from "@/lib/ai";
 import dbConnect from "@/lib/db";
 import AiLog from "@/models/AiLog";
+import { AI_FEATURES_ENABLED, disabledFeatureResponse } from "@/lib/features";
 
 export async function POST(req: Request) {
+  if (!AI_FEATURES_ENABLED) {
+    return disabledFeatureResponse("AI Studio");
+  }
+
   const session = await getServerSession(authOptions);
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

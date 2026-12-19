@@ -5,13 +5,13 @@ export interface INote extends Document {
   slug: string;
   excerpt: string;
   content: string;
-  contentJson?: any;
-  subject: any; // Populated Subject | ObjectId
-  chapter?: any; // Populated Chapter | ObjectId
+  contentJson?: Record<string, unknown>;
+  subject: mongoose.Types.ObjectId | { _id: string; name?: string; slug?: string; status?: string };
+  chapter?: mongoose.Types.ObjectId | { _id: string; name?: string; slug?: string; order?: number };
   order?: number; // Position within the chapter
   language: string;
   image?: string;
-  author: any; // Populated User | ObjectId
+  author: mongoose.Types.ObjectId | { _id: string; name?: string; image?: string; email?: string };
   tags: string[];
   readTime: string;
   views: number;

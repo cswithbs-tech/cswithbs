@@ -14,30 +14,30 @@ export const AuthorSettings = ({
   handleChange,
 }: AuthorSettingsProps) => {
   return (
-    <div className="space-y-6 pt-6 border-t border-white/5 mt-6 animate-in fade-in slide-in-from-top-4 duration-500">
+    <div className="space-y-6 pt-6 border-t border-white/5 light:border-border mt-6 animate-in fade-in slide-in-from-top-4 duration-500">
       <div className="flex items-center gap-2 mb-4">
         <div className="p-1.5 rounded-md bg-accent/10 border border-accent/20">
           <User size={16} className="text-accent" />
         </div>
-        <h4 className="text-sm font-bold text-white uppercase tracking-wider">
+        <h4 className="text-sm font-bold text-white light:text-foreground uppercase tracking-wider">
           Author Details
         </h4>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="space-y-1">
-          <label className="text-xs font-medium text-zinc-400">Job Title</label>
+          <label className="text-xs font-medium text-zinc-400 light:text-muted">Job Title</label>
           <input
             name="title"
             type="text"
             value={formData.title}
             onChange={handleChange}
             placeholder="e.g. Senior Editor"
-            className="w-full bg-[#1A1A1A] border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-accent/50 transition-colors"
+            className="w-full bg-[#1A1A1A] light:bg-card border border-white/10 light:border-border rounded-lg px-4 py-3 text-white light:text-foreground placeholder:text-zinc-500 light:placeholder:text-muted focus:outline-none focus:border-accent/50 transition-colors"
           />
         </div>
         <div className="space-y-1">
-          <label className="text-xs font-medium text-zinc-400">
+          <label className="text-xs font-medium text-zinc-400 light:text-muted">
             Qualification
           </label>
           <input
@@ -46,11 +46,11 @@ export const AuthorSettings = ({
             value={formData.qualification}
             onChange={handleChange}
             placeholder="e.g. PhD in Physics"
-            className="w-full bg-[#1A1A1A] border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-accent/50 transition-colors"
+            className="w-full bg-[#1A1A1A] light:bg-card border border-white/10 light:border-border rounded-lg px-4 py-3 text-white light:text-foreground placeholder:text-zinc-500 light:placeholder:text-muted focus:outline-none focus:border-accent/50 transition-colors"
           />
         </div>
         <div className="space-y-1 md:col-span-2">
-          <label className="text-xs font-medium text-zinc-400">
+          <label className="text-xs font-medium text-zinc-400 light:text-muted">
             Current Occupation
           </label>
           <input
@@ -59,14 +59,14 @@ export const AuthorSettings = ({
             value={formData.occupation}
             onChange={handleChange}
             placeholder="e.g. Freelance Science Writer"
-            className="w-full bg-[#1A1A1A] border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-accent/50 transition-colors"
+            className="w-full bg-[#1A1A1A] light:bg-card border border-white/10 light:border-border rounded-lg px-4 py-3 text-white light:text-foreground placeholder:text-zinc-500 light:placeholder:text-muted focus:outline-none focus:border-accent/50 transition-colors"
           />
         </div>
 
         <div className="space-y-1 md:col-span-2 pt-4">
-          <label className="text-xs font-medium text-zinc-400 flex justify-between items-center">
+          <label className="text-xs font-medium text-zinc-400 light:text-muted flex justify-between items-center">
             <span>Article Signature</span>
-            <span className="text-[10px] text-accent/60 italic lowercase">
+            <span className="text-[10px] text-accent/80 italic lowercase">
               This appears at the end of every article you write.
             </span>
           </label>
@@ -76,7 +76,7 @@ export const AuthorSettings = ({
             value={formData.articleSignature || ""}
             onChange={handleChange}
             placeholder="e.g. John Doe is an editor at CSwithBS specializing in..."
-            className="w-full bg-[#1A1A1A] border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-accent/50 transition-all text-sm leading-relaxed"
+            className="w-full bg-[#1A1A1A] light:bg-card border border-white/10 light:border-border rounded-lg px-4 py-3 text-white light:text-foreground placeholder:text-zinc-500 light:placeholder:text-muted focus:outline-none focus:border-accent/50 transition-all text-sm leading-relaxed"
           ></textarea>
         </div>
       </div>

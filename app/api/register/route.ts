@@ -4,9 +4,19 @@ import User from '@/models/User';
 import bcrypt from 'bcryptjs';
 import Setting from '@/models/Setting';
 import Notification from '@/models/Notification';
+import { checkRateLimit, getClientIp } from '@/lib/security';
 
 export async function POST(request: Request) {
   try {
+    const ip = getClientIp(request);
+    const rl = checkRateLimit(`register:${ip}`, 10, 15 * 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Too many registration attempts. Please try again later.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const { name, email, password } = await request.json();
 
     if (!name || !email || !password) {

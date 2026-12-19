@@ -4,6 +4,8 @@ import Post from '@/models/Post';
 import Category from '@/models/Category';
 import User from '@/models/User';
 
+export const revalidate = 3600;
+
 export async function GET() {
   await dbConnect();
 
@@ -47,7 +49,17 @@ export async function GET() {
     }
   });
 
-  posts.forEach((post: any) => {
+  posts.forEach((rawPost) => {
+    const post = rawPost as {
+      title: string;
+      slug: string;
+      excerpt: string;
+      content: string;
+      createdAt: Date | string;
+      image?: string;
+      author?: { name?: string; email?: string; link?: string };
+      category?: { name?: string };
+    };
     feed.addItem({
       title: post.title,
       id: `https://www.cswithbs.com/blog/${post.slug}`,

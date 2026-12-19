@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   description: 'Explore the moments, events, and highlights at CSWITHBS.',
 };
 
-export const revalidate = 60; // Revalidate every 60 seconds
+export const revalidate = 3600; // Edge-cache for 1 hour (revalidated on gallery edits)
 
 export default async function GalleryPage() {
   await dbConnect();
@@ -20,27 +20,27 @@ export default async function GalleryPage() {
     .lean();
 
   return (
-    <div className="min-h-screen bg-[#050505] pt-32 pb-24 selection:bg-accent/30 selection:text-accent-foreground">
+    <div className="min-h-screen bg-[#050505] light:bg-background pt-32 pb-24 selection:bg-accent/30 selection:text-accent-foreground transition-colors">
       <Container>
         <div className="max-w-3xl mb-16">
-          <h1 className="text-4xl md:text-5xl font-black text-white font-display tracking-tight mb-4">
+          <h1 className="text-4xl md:text-5xl font-black text-white light:text-foreground font-display tracking-tight mb-4">
             Our <span className="text-accent">Gallery</span>
           </h1>
-          <p className="text-lg text-zinc-400 leading-relaxed">
+          <p className="text-lg text-zinc-400 light:text-muted leading-relaxed">
             A collection of moments, events, and highlights from the CSWITHBS community.
           </p>
         </div>
 
         {galleryItems.length === 0 ? (
-          <div className="text-center py-20 bg-[#111111] rounded-3xl border border-white/5">
-            <p className="text-zinc-500 font-medium">No images have been added to the gallery yet.</p>
+          <div className="text-center py-20 bg-[#111111] light:bg-card rounded-3xl border border-white/5 light:border-border">
+            <p className="text-zinc-500 light:text-muted font-medium">No images have been added to the gallery yet.</p>
           </div>
         ) : (
           <div className="columns-1 sm:columns-2 md:columns-3 lg:columns-4 gap-6 space-y-6">
             {galleryItems.map((item: any) => (
               <div 
                 key={item._id.toString()} 
-                className="group relative break-inside-avoid rounded-2xl overflow-hidden bg-[#111111] border border-white/10"
+                className="group relative break-inside-avoid rounded-2xl overflow-hidden bg-[#111111] light:bg-card border border-white/10 light:border-border light:shadow-sm"
               >
                 <Image
                   src={item.imageUrl}

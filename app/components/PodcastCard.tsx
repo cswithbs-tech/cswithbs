@@ -13,7 +13,7 @@ interface Podcast {
 
 export const PodcastCard = ({ podcast, active = false }: { podcast: Podcast, active?: boolean }) => {
     return (
-        <div className={`group flex flex-col md:flex-row gap-6 p-4 rounded-2xl border transition-all hover:bg-white/5 ${active ? 'bg-white/5 border-accent/50' : 'bg-transparent border-transparent hover:border-white/10'}`}>
+        <div className={`group flex flex-col md:flex-row gap-6 p-4 rounded-2xl border transition-all hover:bg-white/5 light:hover:bg-card ${active ? 'bg-white/5 light:bg-card border-accent/50 light:shadow-sm' : 'bg-transparent border-transparent hover:border-white/10 light:hover:border-border'}`}>
             <div className="relative h-48 w-full md:w-48 flex-shrink-0 overflow-hidden rounded-xl">
                  <Image 
                     src={podcast.imageUrl} 
@@ -33,11 +33,11 @@ export const PodcastCard = ({ podcast, active = false }: { podcast: Podcast, act
             <div className="flex flex-col justify-center flex-1">
                  <div className="flex items-center gap-3 text-xs font-bold tracking-wider text-accent uppercase mb-2">
                     <span>Episode {podcast.id}</span>
-                    <span className="text-zinc-600">•</span>
+                    <span className="text-zinc-600 light:text-muted">•</span>
                     <span>{podcast.date}</span>
                  </div>
                  
-                 <h3 className="text-xl font-bold text-white mb-2 group-hover:text-accent transition-colors cursor-pointer">
+                 <h3 className="text-xl font-bold text-white light:text-foreground mb-2 group-hover:text-accent transition-colors cursor-pointer">
                     {podcast.title}
                  </h3>
                  
@@ -45,24 +45,24 @@ export const PodcastCard = ({ podcast, active = false }: { podcast: Podcast, act
                     {podcast.description}
                  </p>
                  
-                 <div className="flex items-center gap-4 text-sm text-zinc-400">
+                 <div className="flex items-center gap-4 text-sm text-zinc-400 light:text-muted">
                     <span className="flex items-center gap-1">
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4">
                             <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
                         </svg>
                         {podcast.duration}
                     </span>
-                    <span>with <span className="text-white">{podcast.guest}</span></span>
+                    <span>with <span className="text-white light:text-foreground">{podcast.guest}</span></span>
                  </div>
             </div>
             
              <div className="hidden md:flex flex-col justify-center items-end gap-2">
-                 <button className="p-2 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white transition-colors">
+                 <button className="p-2 rounded-full hover:bg-white/10 light:hover:bg-surface-elevated text-zinc-400 light:text-muted hover:text-white light:hover:text-foreground transition-colors">
                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6">
                         <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
                     </svg>
                  </button>
-                 <button className="p-2 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white transition-colors">
+                 <button className="p-2 rounded-full hover:bg-white/10 light:hover:bg-surface-elevated text-zinc-400 light:text-muted hover:text-white light:hover:text-foreground transition-colors">
                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6">
                         <path strokeLinecap="round" strokeLinejoin="round" d="M17.593 3.322c1.1.128 1.907 1.077 1.907 2.185V21L12 17.25 4.5 21V5.507c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0 1 11.186 0Z" />
                     </svg>

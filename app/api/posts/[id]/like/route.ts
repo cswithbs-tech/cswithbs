@@ -4,12 +4,19 @@ import Post from "@/models/Post";
 import User from "@/models/User";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { checkRateLimit, getClientIp } from "@/lib/security";
 
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`post-like:${ip}`, 20, 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+    }
+
     const session = await getServerSession(authOptions);
     const { id } = await params;
     await dbConnect();
@@ -36,12 +43,20 @@ export async function POST(
       }
 
       const increment = guestAction === 'unlike' ? -1 : 1;
-      
-      const post = await Post.findByIdAndUpdate(
-        id,
+
+      // Prevent guest unlike from driving likes below 0
+      const filter = increment < 0 ? { _id: id, likes: { $gt: 0 } } : { _id: id };
+      const post = await Post.findOneAndUpdate(
+        filter,
         { $inc: { likes: increment } },
         { new: true }
       );
+
+      if (!post && increment < 0) {
+        const existing = await Post.findById(id);
+        if (!existing) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+        return NextResponse.json({ likes: existing.likes, hasLiked: false, message: "Success" });
+      }
       
       if (!post) {
         return NextResponse.json({ error: "Post not found" }, { status: 404 });

@@ -29,7 +29,7 @@ export const ResourceLink = ({ resource, accentColor }: ResourceLinkProps) => {
       target={resource.isPremium ? "_self" : "_blank"}
       rel="noopener noreferrer"
       onClick={handleClick}
-      className="group/res flex items-center justify-between p-3 bg-white/[0.02] border border-white/5 rounded-xl hover:bg-white/[0.05] hover:border-white/15 transition-all"
+      className="group/res flex items-center justify-between p-3 bg-white/[0.02] light:bg-background border border-white/5 light:border-border rounded-xl hover:bg-white/[0.05] light:hover:bg-surface-elevated hover:border-white/15 light:hover:border-accent/40 transition-all"
     >
       <div className="flex items-center gap-3">
         <div 
@@ -39,15 +39,15 @@ export const ResourceLink = ({ resource, accentColor }: ResourceLinkProps) => {
           {resource.isPremium ? <Lock className="w-4 h-4" /> : (resource.type === 'PDF' || resource.type === 'Document' ? <FileText className="w-4 h-4" /> : <LinkIcon className="w-4 h-4" />)}
         </div>
         <div>
-          <div className="text-sm font-bold text-white group-hover/res:text-accent transition-colors flex items-center gap-2">
+          <div className="text-sm font-bold text-white light:text-foreground group-hover/res:text-accent transition-colors flex items-center gap-2">
             {resource.title}
-            {resource.isPremium && <span className="text-[9px] bg-amber-500/20 text-amber-400 px-1.5 py-0.5 rounded border border-amber-500/30 uppercase font-bold tracking-wider">Premium</span>}
+            {resource.isPremium && <span className="text-[9px] bg-amber-500/20 text-amber-400 light:text-amber-700 px-1.5 py-0.5 rounded border border-amber-500/30 uppercase font-bold tracking-wider">Premium</span>}
           </div>
-          <div className="text-[10px] text-zinc-500 font-mono mt-0.5">{resource.type}</div>
+          <div className="text-[10px] text-zinc-500 light:text-muted font-mono mt-0.5">{resource.type}</div>
         </div>
       </div>
       {!resource.isPremium && (
-        <Download className="w-4 h-4 text-zinc-600 opacity-0 group-hover/res:opacity-100 transition-all" />
+        <Download className="w-4 h-4 text-zinc-600 light:text-muted opacity-0 group-hover/res:opacity-100 transition-all" />
       )}
     </a>
   );

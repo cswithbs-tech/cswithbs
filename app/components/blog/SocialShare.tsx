@@ -183,7 +183,7 @@ export const SocialShare = ({
           className={`group flex items-center gap-2 px-6 py-2.5 rounded-full border transition-all ${
             hasLiked
               ? "bg-accent/10 text-accent border-accent"
-              : "bg-white/5 border-white/10 text-zinc-300 hover:text-white hover:border-white/30"
+              : "bg-white/5 light:bg-card border-white/10 light:border-border text-zinc-300 light:text-foreground hover:text-white light:hover:text-accent hover:border-white/30"
           }`}
         >
           <Heart
@@ -200,7 +200,7 @@ export const SocialShare = ({
           className={`group flex items-center justify-center w-10 h-10 rounded-full border transition-all ${
             isBookmarked
               ? "bg-purple-500/10 border-purple-500 text-purple-500"
-              : "bg-white/5 border-white/10 text-zinc-300 hover:text-white hover:border-white/30"
+              : "bg-white/5 light:bg-card border-white/10 light:border-border text-zinc-300 light:text-foreground hover:text-white light:hover:text-accent hover:border-white/30"
           }`}
           title="Bookmark"
         >
@@ -210,12 +210,12 @@ export const SocialShare = ({
         </button>
 
         {/* Share Buttons */}
-        <div className="h-6 w-px bg-white/10 mx-2 hidden sm:block"></div>
+        <div className="h-6 w-px bg-white/10 light:bg-border mx-2 hidden sm:block"></div>
 
         <Button
           variant="ghost"
           size="sm"
-          className="gap-2 text-zinc-400 hover:text-[#1DA1F2]"
+          className="gap-2 text-zinc-400 light:text-muted hover:text-[#1DA1F2]"
           onClick={() => handleShare("twitter")}
         >
           <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
@@ -226,7 +226,7 @@ export const SocialShare = ({
         <Button
           variant="ghost"
           size="sm"
-          className="gap-2 text-zinc-400 hover:text-white"
+          className="gap-2 text-zinc-400 light:text-muted hover:text-white light:hover:text-foreground"
           onClick={handleCopyLink}
         >
           <Share2 className="w-4 h-4" />
@@ -239,8 +239,8 @@ export const SocialShare = ({
   // DEFAULT VERTICAL LAYOUT (Sidebar Style)
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between p-4 bg-white/5 rounded-xl border border-white/5">
-        <span className="text-zinc-400 text-sm font-medium">
+      <div className="flex items-center justify-between p-4 bg-white/5 light:bg-card rounded-xl border border-white/5 light:border-border">
+        <span className="text-zinc-400 light:text-muted text-sm font-medium">
           Show your support
         </span>
         <div className="flex gap-2">
@@ -249,7 +249,7 @@ export const SocialShare = ({
             className={`flex items-center justify-center w-10 h-10 rounded-lg transition-all ${
               isBookmarked
                 ? "bg-purple-500 text-white"
-                : "bg-white/10 text-zinc-400 hover:bg-white/20 hover:text-white"
+                : "bg-white/10 light:bg-surface-elevated text-zinc-400 light:text-muted hover:bg-white/20 light:hover:bg-border/60 hover:text-white light:hover:text-foreground"
             }`}
             title="Bookmark"
           >
@@ -261,8 +261,8 @@ export const SocialShare = ({
             onClick={handleLike}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-all ${
               hasLiked
-                ? "bg-accent text-black scale-95"
-                : "bg-white/10 text-white hover:bg-white/20"
+                ? "bg-accent text-black light:text-accent-foreground scale-95"
+                : "bg-white/10 light:bg-surface-elevated text-white light:text-foreground hover:bg-white/20"
             }`}
           >
             <Heart className={`w-5 h-5 ${hasLiked ? "fill-current" : ""}`} />
@@ -274,7 +274,7 @@ export const SocialShare = ({
       <div className="grid grid-cols-2 gap-3">
         <Button
           variant="outline"
-          className="w-full justify-start gap-3 border-white/10 hover:bg-[#1DA1F2]/20 hover:text-[#1DA1F2] hover:border-[#1DA1F2]/50 transition-all text-zinc-400"
+          className="w-full justify-start gap-3 border-white/10 light:border-border hover:bg-[#1DA1F2]/20 hover:text-[#1DA1F2] hover:border-[#1DA1F2]/50 transition-all text-zinc-400 light:text-muted"
           onClick={() => handleShare("twitter")}
         >
           <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
@@ -284,7 +284,7 @@ export const SocialShare = ({
         </Button>
         <Button
           variant="outline"
-          className="w-full justify-start gap-3 border-white/10 hover:bg-[#0077b5]/20 hover:text-[#0077b5] hover:border-[#0077b5]/50 transition-all text-zinc-400"
+          className="w-full justify-start gap-3 border-white/10 light:border-border hover:bg-[#0077b5]/20 hover:text-[#0077b5] hover:border-[#0077b5]/50 transition-all text-zinc-400 light:text-muted"
           onClick={() => handleShare("linkedin")}
         >
           <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
@@ -294,7 +294,7 @@ export const SocialShare = ({
         </Button>
         <Button
           variant="outline"
-          className="w-full justify-start gap-3 border-white/10 hover:bg-white/10 hover:text-white transition-all text-zinc-400"
+          className="w-full justify-start gap-3 border-white/10 light:border-border hover:bg-white/10 light:hover:bg-surface-elevated hover:text-white light:hover:text-foreground transition-all text-zinc-400 light:text-muted"
           onClick={handleCopyLink}
         >
           <Share2 className="w-4 h-4" />

@@ -4,6 +4,7 @@ import Gallery from '@/models/Gallery';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import { revalidatePath } from 'next/cache';
+import { pickAllowedFields } from '@/lib/security';
 
 // UPDATE gallery item
 export async function PATCH(
@@ -18,7 +19,10 @@ export async function PATCH(
         }
 
         const { id } = await params;
-        const body = await request.json();
+        const rawBody = await request.json();
+        const body = pickAllowedFields<Record<string, any>>(rawBody, [
+            'title', 'description', 'imageUrl', 'publicId', 'isActive', 'order'
+        ]);
         
         await dbConnect();
         const updatedItem = await Gallery.findByIdAndUpdate(id, body, { new: true });

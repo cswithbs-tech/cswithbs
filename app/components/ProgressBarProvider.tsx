@@ -6,9 +6,9 @@ export default function ProgressBarProvider() {
   return (
     <NextTopLoader
       height={3}
-      color="#E2C6B9"
+      color="var(--accent)"
       showSpinner={false}
-      shadow="0 0 10px #E2C6B9,0 0 5px #E2C6B9"
+      shadow="0 0 10px var(--accent),0 0 5px var(--accent)"
     />
   );
 }

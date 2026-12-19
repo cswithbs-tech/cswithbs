@@ -5,11 +5,11 @@ export interface IPost extends Document {
   slug: string;
   excerpt: string;
   content: string;
-  contentJson?: any; // Added for JSON storage
-  category: any; // Populated Category | ObjectId
+  contentJson?: Record<string, unknown>; // Added for JSON storage
+  category: mongoose.Types.ObjectId | { _id: string; name?: string; slug?: string };
   language: string;
   image: string;
-  author: any; // Populated User | ObjectId
+  author: mongoose.Types.ObjectId | { _id: string; name?: string; image?: string; email?: string };
   tags: string[];
   readTime: string;
   views: number;

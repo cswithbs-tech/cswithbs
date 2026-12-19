@@ -51,7 +51,7 @@ export default function PodcastsPage() {
       <Container>
          <div className="flex flex-col md:flex-row justify-between items-end mb-16 gap-6">
             <div className="max-w-2xl">
-                <h1 className="text-4xl md:text-5xl font-bold text-white mb-6">
+                <h1 className="text-4xl md:text-5xl font-bold text-white light:text-foreground mb-6">
                     CSwithBS <span className="text-accent">Talks</span>
                 </h1>
                 <p className="text-muted text-lg">

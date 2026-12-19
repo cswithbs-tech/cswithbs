@@ -38,5 +38,7 @@ const NewsletterSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+NewsletterSchema.index({ status: 1, createdAt: -1 });
+
 export default mongoose.models.Newsletter ||
   mongoose.model("Newsletter", NewsletterSchema);

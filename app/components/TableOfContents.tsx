@@ -67,20 +67,20 @@ export const TableOfContents = () => {
 
   if (headings.length === 0) {
     return (
-      <div className="rounded-3xl border border-white/5 bg-zinc-900/50 backdrop-blur-xl p-8 sticky top-24 shadow-2xl">
-        <h4 className="mb-8 text-[11px] font-bold uppercase tracking-[0.3em] text-zinc-500 flex items-center gap-3">
-          <span className="w-2 h-2 rounded-full bg-accent shadow-[0_0_10px_rgba(255,215,0,0.4)]"></span>
+      <div className="rounded-3xl border border-white/5 light:border-border bg-zinc-900/50 light:bg-card backdrop-blur-xl p-8 sticky top-24 shadow-2xl light:shadow-sm">
+        <h4 className="mb-8 text-[11px] font-bold uppercase tracking-[0.3em] text-zinc-500 light:text-muted flex items-center gap-3">
+          <span className="w-2 h-2 rounded-full bg-accent shadow-[0_0_10px_rgba(255,215,0,0.4)] light:shadow-none"></span>
           Table of Contents
         </h4>
-        <p className="text-sm text-zinc-500">No headings found.</p>
+        <p className="text-sm text-zinc-500 light:text-muted">No headings found.</p>
       </div>
     );
   }
 
   return (
-    <div className="rounded-3xl border border-white/5 bg-zinc-900/50 backdrop-blur-xl p-8 sticky top-24 shadow-2xl">
-      <h4 className="mb-8 text-[11px] font-bold uppercase tracking-[0.3em] text-zinc-500 flex items-center gap-3">
-        <span className="w-2 h-2 rounded-full bg-accent shadow-[0_0_10px_rgba(255,215,0,0.4)]"></span>
+    <div className="rounded-3xl border border-white/5 light:border-border bg-zinc-900/50 light:bg-card backdrop-blur-xl p-8 sticky top-24 shadow-2xl light:shadow-sm">
+      <h4 className="mb-8 text-[11px] font-bold uppercase tracking-[0.3em] text-zinc-500 light:text-muted flex items-center gap-3">
+        <span className="w-2 h-2 rounded-full bg-accent shadow-[0_0_10px_rgba(255,215,0,0.4)] light:shadow-none"></span>
         Table of Contents
       </h4>
       <ul className="flex flex-col gap-1 max-h-[60vh] overflow-y-auto scrollbar-none pr-2">
@@ -97,7 +97,7 @@ export const TableOfContents = () => {
                 ${
                   activeId === heading.id
                     ? "text-accent border-accent font-semibold bg-accent/5 ring-1 ring-accent/10 rounded-r-lg"
-                    : "text-zinc-500 border-white/5 hover:text-zinc-200 hover:border-zinc-500"
+                    : "text-zinc-500 light:text-muted border-white/5 light:border-border hover:text-zinc-200 light:hover:text-foreground hover:border-zinc-500"
                 }
               `}
               onClick={(e) => {

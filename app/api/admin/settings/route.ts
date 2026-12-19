@@ -3,7 +3,7 @@ import dbConnect from '@/lib/db';
 import Setting from '@/models/Setting';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, revalidateTag } from 'next/cache';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,6 +57,7 @@ export async function PATCH(req: Request) {
     );
 
     // BUST CACHE
+    revalidateTag('site-settings', { expire: 0 });
     revalidatePath("/", "layout"); // Revalidate Root Layout
     revalidatePath("/admin", "layout"); // Revalidate Admin Layout
 

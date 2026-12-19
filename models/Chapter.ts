@@ -3,7 +3,7 @@ import mongoose, { Schema, Document } from "mongoose";
 export interface IChapter extends Document {
   name: string;
   slug: string;
-  subject: any; // Populated Subject | ObjectId
+  subject: mongoose.Types.ObjectId | { _id: string; name?: string; slug?: string };
   order: number;
   description?: string;
   resources?: {

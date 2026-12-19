@@ -35,7 +35,7 @@ export function PosterLightbox({ src, alt }: { src: string; alt: string }) {
   return (
     <>
       <div 
-        className="relative group cursor-pointer w-full flex items-center justify-center rounded-[2rem] border border-white/5 bg-white/[0.02] p-2 md:p-4 shadow-[0_0_50px_rgba(0,0,0,0.5)]"
+        className="relative group cursor-pointer w-full flex items-center justify-center rounded-[2rem] border border-white/5 light:border-border bg-white/[0.02] light:bg-card p-2 md:p-4 shadow-[0_0_50px_rgba(0,0,0,0.5)] light:shadow-none"
         onClick={() => setIsOpen(true)}
       >
         <img 

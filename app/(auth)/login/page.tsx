@@ -73,10 +73,10 @@ export default function LoginPage() {
 
         <div className="relative mb-6">
             <div className="absolute inset-0 flex items-center">
-                <span className="w-full border-t border-white/10" />
+                <span className="w-full border-t border-white/10 light:border-border" />
             </div>
             <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-[#000000] px-2 text-zinc-500">Or continue with</span>
+                <span className="bg-[#000000] light:bg-card px-2 text-zinc-500 light:text-muted">Or continue with</span>
             </div>
         </div>
 
@@ -112,9 +112,9 @@ export default function LoginPage() {
                 {loading ? 'Verifying...': 'Sign In'}
             </Button>
             
-            <p className="text-center text-sm text-zinc-500 mt-4">
+            <p className="text-center text-sm text-zinc-500 light:text-muted mt-4">
                 Don't have an account?{' '}
-                <Link href="/signup" className="font-medium text-white hover:text-accent transition-colors">
+                <Link href="/signup" className="font-medium text-white light:text-foreground hover:text-accent transition-colors">
                     Sign up
                 </Link>
             </p>

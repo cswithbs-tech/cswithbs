@@ -21,7 +21,7 @@ export const Button = ({
   
   const variants = {
     primary: "bg-accent text-accent-foreground hover:bg-accent-hover",
-    secondary: "bg-card text-foreground hover:bg-zinc-800",
+    secondary: "bg-card text-foreground hover:bg-zinc-800 light:border light:border-border light:hover:bg-surface-elevated",
     outline: "border border-border bg-transparent text-foreground hover:bg-card",
     ghost: "bg-transparent text-foreground hover:text-accent",
   };

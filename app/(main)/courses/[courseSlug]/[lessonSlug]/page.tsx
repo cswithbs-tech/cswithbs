@@ -1,34 +1,78 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { NOTE_PROSE_STYLES } from "@/app/components/notes/noteStyles";
-import { NoteContent } from "@/app/components/notes/NoteContent";
 import {
   ChevronLeft,
   ChevronRight,
-  Share2,
-  Bookmark,
   Clock,
-  Eye,
   Tag,
-  CheckCircle2,
   BookOpen,
 } from "lucide-react";
 import dbConnect from "@/lib/db";
 import Subject from "@/models/Subject";
-import Chapter from "@/models/Chapter";
+import "@/models/Chapter";
 import Note from "@/models/Note";
 import { notFound } from "next/navigation";
 import { Container } from "@/app/components/ui/Container";
-import { LessonActions } from "./LessonActions";
-import { NoteTracker } from "../../components/NoteTracker";
-import { NoteResources } from "./NoteResources";
-import User from "@/models/User";
-import { AuthWallOverlay } from "@/app/components/ui/AuthWallOverlay";
-import { DataWall } from "@/app/components/DataWall";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { LessonClientWrapper } from "./LessonClientWrapper";
+import { getSubjectBadgeStyle } from "@/lib/theme-colors";
 
-export const revalidate = 60;
+export const revalidate = 3600;
+export const dynamicParams = true;
+
+interface LeanSubjectRef {
+  _id: { toString(): string };
+  slug: string;
+}
+
+interface LeanNoteRef {
+  slug: string;
+  subject?: { toString(): string };
+}
+
+interface LeanNavNote {
+  _id: { toString(): string };
+  title: string;
+  slug: string;
+  order?: number;
+  chapter?: { order?: number } | null;
+}
+
+interface LeanResourceItem {
+  _id?: { toString(): string } | string;
+  title: string;
+  type?: string;
+  isPremium?: boolean;
+}
+
+export async function generateStaticParams() {
+  await dbConnect();
+  const now = new Date();
+  const activeSubjects = (await Subject.find({ status: { $ne: "draft" } })
+    .select("_id slug")
+    .lean()) as unknown as LeanSubjectRef[];
+
+  const subjectSlugMap = new Map<string, string>();
+  for (const s of activeSubjects) {
+    subjectSlugMap.set(s._id.toString(), s.slug);
+  }
+
+  const notes = (await Note.find({
+    subject: { $in: Array.from(subjectSlugMap.keys()) },
+    $or: [
+      { status: "published" },
+      { status: "scheduled", scheduledPublishDate: { $lte: now } },
+    ],
+  })
+    .select("slug subject")
+    .lean()) as unknown as LeanNoteRef[];
+
+  return notes
+    .filter((n) => n.subject && subjectSlugMap.has(n.subject.toString()))
+    .map((n) => ({
+      courseSlug: subjectSlugMap.get(n.subject!.toString())!,
+      lessonSlug: n.slug,
+    }));
+}
 
 export async function generateMetadata({
   params,
@@ -36,20 +80,29 @@ export async function generateMetadata({
   params: Promise<{ courseSlug: string; lessonSlug: string }>;
 }): Promise<Metadata> {
   const { courseSlug, lessonSlug } = await params;
-  
+
   await dbConnect();
-  const subject = await Subject.findOne({ slug: courseSlug }).lean();
+  const subject = await Subject.findOne({
+    slug: courseSlug,
+    status: { $ne: "draft" },
+  })
+    .select("name")
+    .lean();
   if (!subject) return { title: "Lesson Not Found" };
 
   const currentNote = await Note.findOne({
     subject: subject._id,
     slug: lessonSlug,
-  }).lean();
+  })
+    .select("title excerpt")
+    .lean();
 
   if (!currentNote) return { title: "Lesson Not Found" };
 
   const title = `${currentNote.title} | ${subject.name} | CSWITHBS`;
-  const description = currentNote.excerpt || `Study ${currentNote.title} in the ${subject.name} course on CSWITHBS.`;
+  const description =
+    currentNote.excerpt ||
+    `Study ${currentNote.title} in the ${subject.name} course on CSWITHBS.`;
 
   return {
     title,
@@ -70,30 +123,38 @@ export async function generateMetadata({
 async function getNoteData(subjectSlug: string, noteSlug: string) {
   await dbConnect();
 
-  const subject = await Subject.findOne({ slug: subjectSlug }).lean();
+  const subject = await Subject.findOne({
+    slug: subjectSlug,
+    status: { $ne: "draft" },
+  }).lean();
   if (!subject) return null;
 
+  const now = new Date();
   const currentNote = await Note.findOne({
     subject: subject._id,
     slug: noteSlug,
+    $or: [
+      { status: "published" },
+      { status: "scheduled", scheduledPublishDate: { $lte: now } },
+    ],
   })
     .populate("chapter")
     .lean();
 
   if (!currentNote) return null;
 
-  // Fetch all published notes sorted by chapter order then note order
-  const allNotes = await Note.find({
+  const allNotes = (await Note.find({
     subject: subject._id,
     $or: [
       { status: "published" },
-      { status: "scheduled", scheduledPublishDate: { $lte: new Date() } },
+      { status: "scheduled", scheduledPublishDate: { $lte: now } },
     ],
   })
-    .populate("chapter")
-    .lean();
+    .select("title slug order chapter")
+    .populate("chapter", "order")
+    .lean()) as unknown as LeanNavNote[];
 
-  allNotes.sort((a: any, b: any) => {
+  allNotes.sort((a, b) => {
     const chA = a.chapter?.order ?? 9999;
     const chB = b.chapter?.order ?? 9999;
     if (chA !== chB) return chA - chB;
@@ -101,7 +162,7 @@ async function getNoteData(subjectSlug: string, noteSlug: string) {
   });
 
   const currentIndex = allNotes.findIndex(
-    (n: any) => n._id.toString() === (currentNote as any)._id.toString()
+    (n) => n._id.toString() === String(currentNote._id)
   );
 
   return JSON.parse(
@@ -109,9 +170,8 @@ async function getNoteData(subjectSlug: string, noteSlug: string) {
       subject,
       currentNote,
       prevNote: currentIndex > 0 ? allNotes[currentIndex - 1] : null,
-      nextNote: currentIndex < allNotes.length - 1 ? allNotes[currentIndex + 1] : null,
-      totalNotes: allNotes.length,
-      currentIndex,
+      nextNote:
+        currentIndex < allNotes.length - 1 ? allNotes[currentIndex + 1] : null,
     })
   );
 }
@@ -123,14 +183,12 @@ export default async function LessonPage({
 }) {
   const { courseSlug, lessonSlug } = await params;
   const data = await getNoteData(courseSlug, lessonSlug);
-  const session = await getServerSession(authOptions);
 
   if (!data) notFound();
 
-  const { subject, currentNote, prevNote, nextNote, totalNotes, currentIndex } = data;
+  const { subject, currentNote, prevNote, nextNote } = data;
   const accentColor = subject.color || "#E2C6B9";
 
-  // Inherit parent course's strictness so DataWall can block direct-link bypasses
   if (subject) {
     if (!currentNote.level && subject.level) {
       currentNote.level = subject.level;
@@ -140,92 +198,73 @@ export default async function LessonPage({
     }
   }
 
-  let initialBookmarked = false;
-  let isRestrictedForUser = false;
-  
-  const user = session?.user as any;
-  const roles = user?.roles || [];
-  const isPrivileged = Array.isArray(roles)
-    ? roles.some((r: string) => 
-        ["ADMIN", "SUPER_ADMIN", "WRITER", "admin", "super_admin", "writer"].includes(r)
-      )
-    : false;
-  const isPremiumUser = Boolean(user?.isPremium) || isPrivileged;
-  const isLoggedIn = Boolean(session?.user);
-
-  if (!session?.user) {
-    if (subject?.status === "draft") {
-      notFound();
-    }
-    isRestrictedForUser = true;
-  } else {
-    const hasCompleteProfile = user.university && user.semester && user.year && user.degree;
-
-    if (subject?.status === "draft" && !isPrivileged) {
-      notFound();
-    }
-
-    if (user.isCourseRestricted) {
-      isRestrictedForUser = true;
-    } else if (!hasCompleteProfile && !isPrivileged) {
-      const isAdvanced = currentNote.tags?.some((tag: string) => 
-        tag.toLowerCase().includes('advanced') || tag.toLowerCase().includes('intermediate')
-      ) || (currentNote.level && (
-        currentNote.level.toLowerCase().includes('advanced') || 
-        currentNote.level.toLowerCase().includes('intermediate')
-      )) || currentNote.isRestricted === true;
-
-      if (isAdvanced) {
-        isRestrictedForUser = true;
+  const isFree = Boolean(currentNote.isFreePreview);
+  const previewContentJson = currentNote.contentJson?.content
+    ? {
+        ...currentNote.contentJson,
+        content: currentNote.contentJson.content.slice(0, 3),
       }
-    }
-  }
+    : {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              {
+                type: "text",
+                text: currentNote.excerpt || "Unlock the full lesson to read more.",
+              },
+            ],
+          },
+        ],
+      };
 
-  if (session?.user) {
-    const userId = (session.user as any).id;
-    const user = await User.findById(userId).select('bookmarkedNotes').lean();
-    if (user?.bookmarkedNotes?.some((id: any) => id.toString() === currentNote._id.toString())) {
-      initialBookmarked = true;
-    }
-  }
+  const rawResources = (currentNote.resources || []) as LeanResourceItem[];
+  const publicResources = rawResources.map((r) => ({
+    _id: r._id ? String(r._id) : undefined,
+    title: r.title,
+    type: r.type,
+    isPremium: Boolean(r.isPremium),
+    url: "",
+  }));
+
+  const noteMeta = {
+    _id: currentNote._id,
+    title: currentNote.title,
+    excerpt: currentNote.excerpt,
+    isFreePreview: isFree,
+    isRestricted: currentNote.isRestricted,
+    level: currentNote.level,
+    tags: currentNote.tags,
+  };
 
   return (
     <div className="min-h-screen pt-4 pb-32 md:pt-6 md:pb-48">
       <Container className="max-w-4xl mx-auto">
-        <NoteTracker noteId={currentNote._id} isRestricted={isRestrictedForUser} />
-
-        {/* ── Top bar: actions only ───────────────────── */}
-        <div className="flex flex-wrap items-center justify-end gap-4 mb-6 pb-4 border-b border-white/10">
-          <LessonActions noteId={currentNote._id} initialBookmarked={initialBookmarked} />
-        </div>
-
-        {/* ── Metadata bar ─────────────────────────────────────── */}
-        <div className="flex flex-wrap items-center gap-3 mb-8">
-          {/* Chapter badge */}
+        <div className="flex flex-wrap items-center gap-3 mb-6">
           {currentNote.chapter && (
             <span
-              className="px-3 py-1 rounded-full text-xs font-bold border"
-              style={{
-                backgroundColor: `${accentColor}12`,
-                borderColor: `${accentColor}25`,
-                color: accentColor,
-              }}
+              className="accent-badge px-3 py-1 rounded-full text-xs font-bold border"
+              style={getSubjectBadgeStyle(accentColor)}
             >
               {currentNote.chapter.name}
             </span>
           )}
-          {/* Last Updated */}
-          <span className="flex items-center gap-1.5 text-xs font-mono text-zinc-600">
+          <span className="flex items-center gap-1.5 text-xs font-mono text-zinc-600 light:text-muted">
             <Clock className="w-3.5 h-3.5" />
-            Last Updated: {new Date(currentNote.updatedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+            Last Updated:{" "}
+            {new Date(currentNote.updatedAt).toLocaleDateString(undefined, {
+              year: "numeric",
+              month: "short",
+              day: "numeric",
+            })}
           </span>
-          {/* Tags */}
           {currentNote.tags && currentNote.tags.length > 0 && (
             <div className="flex items-center gap-2 flex-wrap">
               {currentNote.tags.slice(0, 4).map((tag: string, i: number) => (
                 <span
                   key={i}
-                  className="flex items-center gap-1 px-2.5 py-0.5 bg-white/5 border border-white/10 text-zinc-400 text-xs rounded-full"
+                  className="flex items-center gap-1 px-2.5 py-0.5 bg-white/5 light:bg-card border border-white/10 light:border-border text-zinc-400 light:text-muted text-xs rounded-full"
                 >
                   <Tag className="w-2.5 h-2.5" />
                   {tag}
@@ -235,13 +274,12 @@ export default async function LessonPage({
           )}
         </div>
 
-        <h1 className="text-4xl md:text-5xl font-black text-white leading-[1.15] md:leading-tight font-display tracking-wide mb-10">
+        <h1 className="text-4xl md:text-5xl font-black text-white light:text-foreground leading-[1.15] md:leading-tight font-display tracking-wide mb-8">
           {currentNote.title}
         </h1>
 
-        {/* ── Note image (if available) ─────────────────────────── */}
         {currentNote.image && (
-          <div className="w-full rounded-2xl overflow-hidden border border-white/10 mb-10">
+          <div className="w-full rounded-2xl overflow-hidden border border-white/10 light:border-border mb-10">
             <img
               src={currentNote.image}
               alt={currentNote.title}
@@ -250,70 +288,27 @@ export default async function LessonPage({
           </div>
         )}
 
-        {/* ── Main Content ─────────────────────────────────────── */}
-        {!currentNote.isFreePreview && !session ? (
-          <div className="relative">
-            <div className="max-h-[300px] overflow-hidden relative">
-              <NoteContent
-                content="" // Don't pass full HTML to avoid unclosed tags
-                contentJson={
-                  currentNote.contentJson?.content
-                    ? {
-                        ...currentNote.contentJson,
-                        content: currentNote.contentJson.content.slice(0, 3), // First 3 blocks
-                      }
-                    : { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: currentNote.excerpt || "Unlock the full lesson to read more." }] }] }
-                }
-                showHeadingAnchors={false}
-                pageTitle={currentNote.title}
-              />
-              <div className="absolute bottom-0 left-0 w-full h-32 bg-gradient-to-t from-background to-transparent pointer-events-none" />
-            </div>
-            <div className="-mt-16 relative z-10">
-              <AuthWallOverlay 
-                title="Unlock Full Lesson"
-                message="Join CSWITHBS for free to unlock this full lesson, track your progress, and access premium resources."
-              />
-            </div>
-          </div>
-        ) : (
-          <DataWall article={currentNote} session={session}>
-            <NoteContent
-              content={currentNote.content || ""}
-              contentJson={currentNote.contentJson}
-              showHeadingAnchors={false}
-              pageTitle={currentNote.title}
-            />
-          </DataWall>
-        )}
+        <LessonClientWrapper
+          noteMeta={noteMeta}
+          previewContentJson={previewContentJson}
+          freeContent={isFree ? currentNote.content || "" : ""}
+          freeContentJson={isFree ? currentNote.contentJson || null : null}
+          publicResources={publicResources}
+          accentColor={accentColor}
+        />
 
-        {/* ── Attached Study Materials (PDF & Downloads) ─────────────── */}
-        {currentNote.resources && currentNote.resources.length > 0 && (
-          <NoteResources
-            resources={currentNote.resources}
-            isLoggedIn={isLoggedIn}
-            isPremiumUser={isPremiumUser}
-            accentColor={accentColor}
-          />
-        )}
-
-        {/* ── Bottom section ────────────────────────────────────── */}
-        <div className="mt-20 pt-12 border-t border-white/10">
-
-
-
-          {/* Prev / Next navigation */}
+        <div className="mt-20 pt-12 border-t border-white/10 light:border-border">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {prevNote ? (
               <Link
                 href={`/courses/${courseSlug}/${prevNote.slug}`}
-                className="flex flex-col gap-1.5 p-5 border border-white/10 rounded-2xl hover:bg-white/[0.03] hover:border-white/20 transition-all group text-left"
+                className="flex flex-col gap-1.5 p-5 border border-white/10 light:border-border light:bg-card rounded-2xl hover:bg-white/[0.03] light:hover:bg-surface-elevated hover:border-white/20 light:hover:border-accent/40 transition-all group text-left"
               >
-                <span className="flex items-center gap-1.5 text-xs text-zinc-600 font-medium uppercase tracking-wider group-hover:text-zinc-400 transition-colors">
+                <span className="flex items-center gap-1.5 text-xs text-zinc-600 light:text-muted font-medium uppercase tracking-wider group-hover:text-zinc-400 light:group-hover:text-foreground transition-colors">
                   <ChevronLeft className="w-4 h-4" />
                   Previous
                 </span>
-                <span className="text-sm font-bold text-white line-clamp-2 leading-snug group-hover:text-accent transition-colors">
+                <span className="text-sm font-bold text-white light:text-foreground line-clamp-2 leading-snug group-hover:text-accent transition-colors">
                   {prevNote.title}
                 </span>
               </Link>
@@ -324,27 +319,26 @@ export default async function LessonPage({
             {nextNote ? (
               <Link
                 href={`/courses/${courseSlug}/${nextNote.slug}`}
-                className="flex flex-col gap-1.5 p-5 border border-white/10 rounded-2xl hover:bg-white/[0.03] hover:border-white/20 transition-all group text-right"
+                className="flex flex-col gap-1.5 p-5 border border-white/10 light:border-border light:bg-card rounded-2xl hover:bg-white/[0.03] light:hover:bg-surface-elevated hover:border-white/20 light:hover:border-accent/40 transition-all group text-right"
               >
-                <span className="flex items-center justify-end gap-1.5 text-xs text-zinc-600 font-medium uppercase tracking-wider group-hover:text-zinc-400 transition-colors">
+                <span className="flex items-center justify-end gap-1.5 text-xs text-zinc-600 light:text-muted font-medium uppercase tracking-wider group-hover:text-zinc-400 light:group-hover:text-foreground transition-colors">
                   Next
                   <ChevronRight className="w-4 h-4" />
                 </span>
-                <span className="text-sm font-bold text-white line-clamp-2 leading-snug group-hover:text-accent transition-colors">
+                <span className="text-sm font-bold text-white light:text-foreground line-clamp-2 leading-snug group-hover:text-accent transition-colors">
                   {nextNote.title}
                 </span>
               </Link>
             ) : (
-              <div className="flex flex-col gap-1.5 p-5 border border-white/5 rounded-2xl text-right opacity-50">
-                <span className="flex items-center justify-end gap-1.5 text-xs text-zinc-600 font-medium uppercase tracking-wider">
+              <div className="flex flex-col gap-1.5 p-5 border border-white/5 light:border-border light:bg-card rounded-2xl text-right opacity-50">
+                <span className="flex items-center justify-end gap-1.5 text-xs text-zinc-600 light:text-muted font-medium uppercase tracking-wider">
                   You&apos;re done!
                   <BookOpen className="w-4 h-4" />
                 </span>
-                <span className="text-sm text-zinc-600">End of course</span>
+                <span className="text-sm text-zinc-600 light:text-muted">End of course</span>
               </div>
             )}
           </div>
-
         </div>
       </Container>
     </div>

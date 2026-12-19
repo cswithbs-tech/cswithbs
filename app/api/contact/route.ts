@@ -3,9 +3,19 @@ import dbConnect from "@/lib/db";
 import Contact from "@/models/Contact";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { checkRateLimit, getClientIp } from "@/lib/security";
 
 export async function POST(req: Request) {
   try {
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`contact:${ip}`, 5, 15 * 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many messages sent. Please try again later." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const body = await req.json();
     const { firstName, lastName, email, subject, message } = body;
 
@@ -52,7 +62,7 @@ export async function GET(req: Request) {
         }
 
         await dbConnect();
-        const contacts = await Contact.find().sort({ createdAt: -1 });
+        const contacts = await Contact.find().sort({ createdAt: -1 }).limit(200).lean();
         return NextResponse.json(contacts);
     } catch (error) {
         return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });

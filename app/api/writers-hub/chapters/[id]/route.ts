@@ -4,6 +4,8 @@ import Chapter from "@/models/Chapter";
 import Note from "@/models/Note";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { pickAllowedFields } from "@/lib/security";
+import { revalidatePath } from "next/cache";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -32,7 +34,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     }
 
     const { id } = await params;
-    const body = await request.json();
+    const rawBody = await request.json();
+    const body = pickAllowedFields<Record<string, any>>(rawBody, [
+      "name", "slug", "subject", "order", "description", "resources"
+    ]);
     await dbConnect();
 
     // Check if updating name, then update slug as well
@@ -51,6 +56,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     if (!chapter) {
       return NextResponse.json({ error: "Chapter not found" }, { status: 404 });
+    }
+
+    revalidatePath("/courses");
+    if ((chapter as any)?.subject?.slug) {
+      revalidatePath(`/courses/${(chapter as any).subject.slug}`, "layout");
     }
 
     return NextResponse.json(chapter);
@@ -87,6 +97,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     if (!chapter) {
       return NextResponse.json({ error: "Chapter not found" }, { status: 404 });
     }
+
+    revalidatePath("/courses");
 
     return NextResponse.json({ message: "Chapter deleted successfully" });
   } catch (error: any) {

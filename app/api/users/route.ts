@@ -4,6 +4,7 @@ import User from '@/models/User';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import bcrypt from 'bcryptjs';
+import { escapeRegex } from '@/lib/security';
 
 export async function GET(req: Request) {
   try {
@@ -42,7 +43,7 @@ export async function GET(req: Request) {
 
     const search = searchParams.get('search') || searchParams.get('query');
     if (search) {
-      const searchRegex = new RegExp(search, 'i');
+      const searchRegex = new RegExp(escapeRegex(search.slice(0, 100)), 'i');
       const searchCondition = [{ name: searchRegex }, { email: searchRegex }];
       if (dbQuery.$or) {
         dbQuery.$and = [

@@ -146,6 +146,9 @@ export async function POST(request: Request) {
         }
 
         revalidatePath('/writers-hub/notes');
+        revalidatePath('/courses');
+        revalidatePath('/courses/all');
+        revalidatePath('/');
         return NextResponse.json(note, { status: 201 });
     } catch (error: any) {
         if (error.code === 11000) {

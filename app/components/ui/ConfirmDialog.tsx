@@ -62,7 +62,7 @@ export function ConfirmDialog({
       case "danger":
         return {
           iconBg: "bg-red-500/20",
-          iconColor: "text-red-400",
+          iconColor: "text-red-400 light:text-red-600",
           btnClass:
             "bg-gradient-to-b from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 text-white shadow-lg shadow-red-900/40 border border-red-500/20",
           ringColor: "ring-red-500/20",
@@ -70,7 +70,7 @@ export function ConfirmDialog({
       case "warning":
         return {
           iconBg: "bg-amber-500/20",
-          iconColor: "text-amber-400",
+          iconColor: "text-amber-400 light:text-amber-700",
           btnClass:
             "bg-gradient-to-b from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black shadow-lg shadow-amber-900/40 border border-amber-400/20",
           ringColor: "ring-amber-500/20",
@@ -79,7 +79,7 @@ export function ConfirmDialog({
       default:
         return {
           iconBg: "bg-blue-500/20",
-          iconColor: "text-blue-400",
+          iconColor: "text-blue-400 light:text-blue-600",
           btnClass:
             "bg-gradient-to-b from-blue-600 to-blue-700 hover:from-blue-500 hover:to-blue-600 text-white shadow-lg shadow-blue-900/40 border border-blue-500/20",
           ringColor: "ring-blue-500/20",
@@ -127,14 +127,14 @@ export function ConfirmDialog({
             <div
               className={`
               overflow-hidden rounded-2xl 
-              bg-zinc-900/85 backdrop-blur-lg 
-              border border-white/10 
+              bg-zinc-900/85 light:bg-card/98 backdrop-blur-lg 
+              border border-white/10 light:border-border 
               shadow-2xl 
               ring-1 ${style.ringColor}
             `}
             >
               {/* Top ambient lighting gradient */}
-              <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-white/5 to-transparent pointer-events-none" />
+              <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-white/5 light:from-accent/5 to-transparent pointer-events-none" />
 
               <div className="relative p-6 pt-8 text-center">
                 {/* Icon Wrapper with Glow */}
@@ -143,18 +143,18 @@ export function ConfirmDialog({
                   mx-auto mb-5 flex h-14 w-14 items-center justify-center 
                   rounded-full ${style.iconBg} 
                   shadow-[0_0_20px_-5px_currentColor] ${style.iconColor}
-                  border border-white/5
+                  border border-white/5 light:border-border
                 `}
                 >
                   <Icon className="h-7 w-7" strokeWidth={2} />
                 </div>
 
                 {/* Typography */}
-                <h2 className="text-lg font-bold tracking-tight text-white/95 drop-shadow-sm">
+                <h2 className="text-lg font-bold tracking-tight text-white/95 light:text-foreground drop-shadow-sm light:drop-shadow-none">
                   {title}
                 </h2>
                 {description && (
-                  <p className="mt-2 text-[15px] leading-relaxed text-zinc-400">
+                  <p className="mt-2 text-[15px] leading-relaxed text-zinc-400 light:text-muted">
                     {description}
                   </p>
                 )}
@@ -166,7 +166,7 @@ export function ConfirmDialog({
                   variant="ghost"
                   onClick={onClose}
                   disabled={isLoading}
-                  className="w-full border border-white/5 bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white"
+                  className="w-full border border-white/5 light:border-border bg-white/5 light:bg-surface-elevated text-zinc-300 light:text-foreground hover:bg-white/10 light:hover:bg-border/60 hover:text-white"
                 >
                   {cancelText}
                 </Button>

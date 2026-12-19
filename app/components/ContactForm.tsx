@@ -84,7 +84,7 @@ export const ContactForm = () => {
   };
 
   const inputClasses =
-    "w-full bg-[#1A1A1A] border border-white/10 rounded-lg px-4 py-2.5 text-white placeholder:text-zinc-500 focus:outline-none focus:border-accent/50 transition-colors";
+    "w-full bg-[#1A1A1A] light:bg-background border border-white/10 light:border-border rounded-lg px-4 py-2.5 text-white light:text-foreground placeholder:text-zinc-500 light:placeholder:text-muted focus:outline-none focus:border-accent/50 transition-colors";
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
@@ -92,7 +92,7 @@ export const ContactForm = () => {
         <div className="flex-1">
           <label
             htmlFor="firstName"
-            className="block text-sm font-medium text-zinc-400 mb-1.5"
+            className="block text-sm font-medium text-zinc-400 light:text-muted mb-1.5"
           >
             First Name
           </label>
@@ -110,7 +110,7 @@ export const ContactForm = () => {
         <div className="flex-1">
           <label
             htmlFor="lastName"
-            className="block text-sm font-medium text-zinc-400 mb-1.5"
+            className="block text-sm font-medium text-zinc-400 light:text-muted mb-1.5"
           >
             Last Name
           </label>

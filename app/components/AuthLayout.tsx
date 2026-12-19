@@ -15,18 +15,18 @@ const AuthInput = ({ label, type, ...props }: AuthInputProps) => {
 
   return (
     <div className="w-full">
-      <label className="block text-sm font-medium text-zinc-400 mb-1.5">{label}</label>
+      <label className="block text-sm font-medium text-zinc-400 light:text-muted mb-1.5">{label}</label>
       <div className="relative">
         <input
           {...props}
           type={isPassword ? (showPassword ? 'text' : 'password') : type}
-          className="w-full bg-[#1A1A1A]/60 backdrop-blur-md border border-white/10 rounded-lg px-4 py-2.5 text-white placeholder:text-zinc-600 focus:outline-none focus:border-accent/50 transition-all focus:bg-[#1A1A1A]/80 pr-10 text-sm"
+          className="w-full bg-[#1A1A1A]/60 light:bg-background backdrop-blur-md border border-white/10 light:border-border rounded-lg px-4 py-2.5 text-white light:text-foreground placeholder:text-zinc-600 light:placeholder:text-muted focus:outline-none focus:border-accent/50 transition-all focus:bg-[#1A1A1A]/80 light:focus:bg-card pr-10 text-sm"
         />
         {isPassword && (
           <button
             type="button"
             onClick={() => setShowPassword(!showPassword)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white transition-colors"
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 light:text-muted hover:text-white light:hover:text-foreground transition-colors"
           >
             {showPassword ? (
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
@@ -69,7 +69,7 @@ const GithubIcon = () => (
 
 export const AuthLayout = ({ children, title, subtitle }: { children: React.ReactNode, title: string, subtitle: string }) => {
     return (
-        <div className="min-h-screen flex items-center justify-center p-4 relative bg-[#050505]">
+        <div className="min-h-screen flex items-center justify-center p-4 relative bg-[#050505] light:bg-background transition-colors">
             {/* Background Grid Texture */}
             <div className="absolute inset-0 bg-[linear-gradient(to_right,#80808012_1px,transparent_1px),linear-gradient(to_bottom,#80808012_1px,transparent_1px)] bg-[size:24px_24px]"></div>
             
@@ -78,9 +78,9 @@ export const AuthLayout = ({ children, title, subtitle }: { children: React.Reac
 
              <div className="w-full max-w-[400px] relative z-20">
                  {/* Extraordinary Glassmorphism Card */}
-                <div className="relative bg-black/40 backdrop-blur-2xl border border-white/10 rounded-3xl p-6 shadow-[0_0_50px_-12px_rgba(0,0,0,0.5)] overflow-hidden">
+                <div className="relative bg-black/40 light:bg-card/95 backdrop-blur-2xl border border-white/10 light:border-border rounded-3xl p-6 shadow-[0_0_50px_-12px_rgba(0,0,0,0.5)] light:shadow-xl overflow-hidden">
                     {/* Inner Gradient Border/Glow */}
-                    <div className="absolute inset-0 pointer-events-none rounded-3xl border border-white/5 mask-image-linear-gradient(to bottom, black, transparent)"></div>
+                    <div className="absolute inset-0 pointer-events-none rounded-3xl border border-white/5 light:border-border/50 mask-image-linear-gradient(to bottom, black, transparent)"></div>
                     
                     {/* Top Lighting Effect */}
                     <div className="absolute top-0 left-1/2 -translate-x-1/2 w-1/2 h-[2px] bg-gradient-to-r from-transparent via-accent/50 to-transparent blur-[2px]"></div>
@@ -88,15 +88,15 @@ export const AuthLayout = ({ children, title, subtitle }: { children: React.Reac
                     <div className="relative z-10 text-center mb-6">
                         {/* Brand Logo inside Auth Card */}
                         <Link href="/" className="inline-flex flex-col items-center justify-center gap-2 mb-4 group">
-                            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/5 border border-white/10 text-accent group-hover:scale-110 group-hover:border-accent/30 group-hover:bg-accent/10 transition-all duration-300">
+                            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/5 light:bg-surface-elevated border border-white/10 light:border-border text-accent group-hover:scale-110 group-hover:border-accent/30 group-hover:bg-accent/10 transition-all duration-300">
                                 <GraduationCap className="w-5 h-5" />
                             </div>
-                            <span className="text-2xl font-serif font-bold tracking-tight text-white group-hover:text-accent transition-colors">
+                            <span className="text-2xl font-serif font-bold tracking-tight text-white light:text-foreground group-hover:text-accent transition-colors">
                                 CSwithBS
                             </span>
                         </Link>
-                        <h1 className="text-xl font-serif font-medium text-white mb-2 tracking-tight">{title}</h1>
-                        <p className="text-xs text-zinc-400 font-light tracking-wide">{subtitle}</p>
+                        <h1 className="text-xl font-serif font-medium text-white light:text-foreground mb-2 tracking-tight">{title}</h1>
+                        <p className="text-xs text-zinc-400 light:text-muted font-light tracking-wide">{subtitle}</p>
                     </div>
                     
                 <div className="relative z-10 w-full">

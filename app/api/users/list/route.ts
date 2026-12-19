@@ -24,6 +24,7 @@ export async function GET(req: NextRequest) {
     const users = await User.find({})
       .select("_id name email username image roles role")
       .sort({ name: 1 })
+      .limit(500)
       .lean();
       
     // NextAuth uses id or _id inconsistently on the frontend sometimes, so we ensure both exist

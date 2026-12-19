@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, revalidateTag } from 'next/cache';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 
@@ -12,6 +12,7 @@ export async function POST(req: Request) {
   }
 
   try {
+    revalidateTag('site-settings', { expire: 0 });
     revalidatePath('/', 'layout'); // Purge everything
     return NextResponse.json({ message: 'Global cache purged' });
   } catch (err) {

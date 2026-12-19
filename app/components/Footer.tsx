@@ -1,8 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { Container } from "./ui/Container";
-import dbConnect from "@/lib/db";
-import Setting from "@/models/Setting";
+import { getSiteSettings } from "@/lib/settings";
 import { Facebook, Linkedin, Instagram } from "lucide-react";
 
 const XIcon = ({ className = "w-4.5 h-4.5" }: { className?: string }) => (
@@ -15,33 +14,20 @@ export const Footer = async () => {
   let siteTitle = "CSwithBS";
   let siteTagline =
     "An academic platform dedicated to clear thinking, research, and computer science education.";
-  let socialOverrides: Record<string, string> = {};
+  const socialOverrides: Record<string, string> = {};
 
-  try {
-    await dbConnect();
-    const settings = await Setting.find({
-      key: {
-        $in: [
-          "site_title",
-          "site_tagline",
-          "social_facebook",
-          "social_twitter",
-          "social_linkedin",
-          "social_instagram",
-        ],
-      },
-    }).lean();
-
-    settings.forEach((s: any) => {
-      if (s.key === "site_title" && s.value && s.value !== "CSWITHBS")
-        siteTitle = s.value;
-      if (s.key === "site_tagline" && s.value) siteTagline = s.value;
-      if (s.key.startsWith("social_") && typeof s.value === "string" && s.value.trim()) {
-        socialOverrides[s.key] = s.value.trim();
-      }
-    });
-  } catch (err) {
-    console.error("Footer fetch error", err);
+  const config = await getSiteSettings();
+  if (typeof config.site_title === "string" && config.site_title && config.site_title !== "CSWITHBS") {
+    siteTitle = config.site_title;
+  }
+  if (typeof config.site_tagline === "string" && config.site_tagline) {
+    siteTagline = config.site_tagline;
+  }
+  for (const key of ["social_facebook", "social_twitter", "social_linkedin", "social_instagram"]) {
+    const val = config[key];
+    if (typeof val === "string" && val.trim()) {
+      socialOverrides[key] = val.trim();
+    }
   }
 
   // Canonical social channels with default URLs in code + dynamic DB override capability
@@ -59,7 +45,7 @@ export const Footer = async () => {
       name: "X (Twitter)",
       defaultUrl: "https://x.com/cswithbs",
       hoverClass:
-        "hover:text-white hover:bg-white/15 hover:border-white/50 hover:shadow-[0_0_20px_rgba(255,255,255,0.3)]",
+        "hover:text-white hover:bg-white/15 hover:border-white/50 hover:shadow-[0_0_20px_rgba(255,255,255,0.3)] light:hover:text-[#181613] light:hover:bg-[#181613]/10 light:hover:border-[#181613]/40 light:hover:shadow-none",
       icon: (cls = "w-4.5 h-4.5") => <XIcon className={cls} />,
     },
     {
@@ -93,7 +79,7 @@ export const Footer = async () => {
   }).filter((item) => !item.hidden && item.url);
 
   return (
-    <footer className="border-t border-white/10 bg-black pt-16 pb-8">
+    <footer className="border-t border-white/10 light:border-border bg-black light:bg-surface-elevated pt-16 pb-8 transition-colors">
       <Container>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-12 mb-16">
           {/* Brand Column */}
@@ -120,7 +106,7 @@ export const Footer = async () => {
                     rel="noopener noreferrer"
                     title={social.name}
                     aria-label={social.name}
-                    className={`flex items-center justify-center w-10 h-10 rounded-full bg-white/5 border border-white/10 text-zinc-400 backdrop-blur-sm transition-all duration-300 hover:scale-110 hover:-translate-y-1 active:scale-95 ${social.hoverClass}`}
+                    className={`flex items-center justify-center w-10 h-10 rounded-full bg-white/5 light:bg-card border border-white/10 light:border-border text-zinc-400 light:text-muted backdrop-blur-sm transition-all duration-300 hover:scale-110 hover:-translate-y-1 active:scale-95 ${social.hoverClass}`}
                   >
                     {social.icon()}
                   </a>
@@ -131,7 +117,7 @@ export const Footer = async () => {
 
           {/* Links Columns */}
           <div>
-            <h4 className="font-bold text-white mb-6">Learn</h4>
+            <h4 className="font-bold text-white light:text-foreground mb-6">Learn</h4>
             <ul className="flex flex-col gap-3 text-sm text-muted">
               <li>
                 <Link
@@ -169,7 +155,7 @@ export const Footer = async () => {
           </div>
 
           <div>
-            <h4 className="font-bold text-white mb-6">Discover</h4>
+            <h4 className="font-bold text-white light:text-foreground mb-6">Discover</h4>
             <ul className="flex flex-col gap-3 text-sm text-muted">
               <li>
                 <Link
@@ -207,7 +193,7 @@ export const Footer = async () => {
           </div>
 
           <div>
-            <h4 className="font-bold text-white mb-6">Support & Legal</h4>
+            <h4 className="font-bold text-white light:text-foreground mb-6">Support & Legal</h4>
             <ul className="flex flex-col gap-3 text-sm text-muted">
               <li>
                 <Link
@@ -245,18 +231,18 @@ export const Footer = async () => {
           </div>
         </div>
 
-        <div className="flex flex-col md:flex-row items-center justify-between border-t border-white/10 pt-8 text-xs text-muted">
+        <div className="flex flex-col md:flex-row items-center justify-between border-t border-white/10 light:border-border pt-8 text-xs text-muted">
           <div>
             <p className="mb-1">
               &copy; {new Date().getFullYear()} CSwithBS. All rights reserved.
             </p>
-            <p className="text-zinc-500">
+            <p className="text-zinc-500 light:text-muted">
               Developed and designed by{" "}
               <a
                 href="http://www.amarnathbera.in"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="hover:text-white transition-colors  decoration-white/20 underline-offset-4"
+                className="hover:text-white light:hover:text-foreground transition-colors  decoration-white/20 light:decoration-border underline-offset-4"
               >
                 Amarnath Bera
               </a>
@@ -265,13 +251,13 @@ export const Footer = async () => {
           <div className="flex gap-6 mt-4 md:mt-0">
             <Link
               href="/feed.xml"
-              className="hover:text-white transition-colors"
+              className="hover:text-white light:hover:text-foreground transition-colors"
             >
               RSS
             </Link>
             <Link
               href="/sitemap.xml"
-              className="hover:text-white transition-colors"
+              className="hover:text-white light:hover:text-foreground transition-colors"
             >
               Sitemap
             </Link>

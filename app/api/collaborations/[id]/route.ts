@@ -4,6 +4,8 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import dbConnect from "@/lib/db";
 import Collaboration from "@/models/Collaboration";
 import User from "@/models/User";
+import { pickAllowedFields } from "@/lib/security";
+import { revalidatePath } from "next/cache";
 
 export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   try {
@@ -11,6 +13,16 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
     await dbConnect();
     const collab = await Collaboration.findById(params.id).lean();
     if (!collab) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+    if ((collab as any).status !== "published") {
+      const session = await getServerSession(authOptions);
+      const roles: string[] = Array.isArray((session?.user as any)?.roles) ? (session?.user as any).roles : [];
+      const isStaff = roles.some((r) => ["ADMIN", "SUPER_ADMIN", "WRITER"].includes(r.toUpperCase()));
+      if (!session || !isStaff) {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
+    }
+
     return NextResponse.json(collab, { status: 200 });
   } catch (error) {
     return NextResponse.json({ error: "Error fetching collaboration" }, { status: 500 });
@@ -31,10 +43,18 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ id: strin
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const body = await req.json();
+    const rawBody = await req.json();
+    const body = pickAllowedFields<Record<string, any>>(rawBody, [
+      "title", "slug", "type", "abstract", "image",
+      "student", "coAuthors", "event", "mentor", "status", "isFeatured"
+    ]);
     const updated = await Collaboration.findByIdAndUpdate(params.id, body, { new: true });
     
     if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    revalidatePath("/research");
+    revalidatePath("/research/collaborations");
+    revalidatePath(`/research/collaborations/${updated.slug}`);
+    revalidatePath("/");
     return NextResponse.json(updated, { status: 200 });
   } catch (error) {
     return NextResponse.json({ error: "Error updating collaboration" }, { status: 500 });
@@ -57,6 +77,9 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
 
     const deleted = await Collaboration.findByIdAndDelete(params.id);
     if (!deleted) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    revalidatePath("/research");
+    revalidatePath("/research/collaborations");
+    revalidatePath("/");
     return NextResponse.json({ success: true }, { status: 200 });
   } catch (error) {
     return NextResponse.json({ error: "Error deleting collaboration" }, { status: 500 });

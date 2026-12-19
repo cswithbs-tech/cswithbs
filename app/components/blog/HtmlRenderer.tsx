@@ -6,6 +6,8 @@ import "katex/dist/katex.min.css";
 import hljs from "highlight.js";
 import "highlight.js/styles/atom-one-dark.css";
 import * as mermaid from "mermaid";
+import { sanitizeHtmlContent } from "@/lib/security";
+import { normalizeInlineColorsForTheme } from "@/lib/theme-colors";
 
 // Initialize mermaid for frontend
 if (typeof window !== "undefined") {
@@ -14,7 +16,7 @@ if (typeof window !== "undefined") {
     m.initialize({
       startOnLoad: false,
       theme: "dark",
-      securityLevel: "loose",
+      securityLevel: "antiscript",
       fontFamily: "Inter, system-ui, sans-serif",
     });
   }
@@ -186,6 +188,8 @@ export const HtmlRenderer = ({
           }
         }
       });
+      // 6. Normalize inline text colors for Light Cream Mode
+      normalizeInlineColorsForTheme(containerRef.current);
     }
   }, [content]);
 
@@ -202,7 +206,7 @@ export const HtmlRenderer = ({
       ref={containerRef}
       onClick={handleClick}
       className={className}
-      dangerouslySetInnerHTML={{ __html: content }}
+      dangerouslySetInnerHTML={{ __html: sanitizeHtmlContent(content) }}
     />
   );
 };

@@ -1,9 +1,19 @@
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Subscriber from '@/models/Subscriber';
+import { checkRateLimit, getClientIp } from '@/lib/security';
 
 export async function POST(req: Request) {
   try {
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`subscribe:${ip}`, 10, 15 * 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many subscription requests. Please try again later." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const { email, source } = await req.json();
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

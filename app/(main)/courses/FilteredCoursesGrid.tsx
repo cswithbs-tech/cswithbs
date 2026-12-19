@@ -16,6 +16,7 @@ import {
   SlidersHorizontal,
   ArrowDownAZ,
 } from "lucide-react";
+import { getSubjectBadgeStyle } from "@/lib/theme-colors";
 
 // Map string icons to Lucide components
 const iconMap: Record<string, any> = {
@@ -34,12 +35,12 @@ type Level = (typeof LEVELS)[number];
 type SortOption = "newest" | "popular" | "az" | "za";
 
 const TAG_COLORS = [
-  "text-blue-400 bg-blue-500/10 border-blue-500/20",
-  "text-purple-400 bg-purple-500/10 border-purple-500/20",
-  "text-teal-400 bg-teal-500/10 border-teal-500/20",
-  "text-indigo-400 bg-indigo-500/10 border-indigo-500/20",
-  "text-fuchsia-400 bg-fuchsia-500/10 border-fuchsia-500/20",
-  "text-sky-400 bg-sky-500/10 border-sky-500/20",
+  "text-blue-400 light:text-blue-700 bg-blue-500/10 border-blue-500/20",
+  "text-purple-400 light:text-purple-700 bg-purple-500/10 border-purple-500/20",
+  "text-teal-400 light:text-teal-700 bg-teal-500/10 border-teal-500/20",
+  "text-indigo-400 light:text-indigo-700 bg-indigo-500/10 border-indigo-500/20",
+  "text-fuchsia-400 light:text-fuchsia-700 bg-fuchsia-500/10 border-fuchsia-500/20",
+  "text-sky-400 light:text-sky-700 bg-sky-500/10 border-sky-500/20",
 ];
 
 const getTagColor = (tag: string) => {
@@ -62,16 +63,17 @@ function CourseCard({ course }: CourseCardProps) {
     ? (new Date().getTime() - new Date(course.createdAt).getTime()) / (1000 * 60 * 60 * 24) <= 7
     : false;
 
-  let levelColor = "text-zinc-400 bg-white/5 border-white/10";
-  if (course.level === "Beginner") levelColor = "text-emerald-400 bg-emerald-500/10 border-emerald-500/20";
-  if (course.level === "Intermediate") levelColor = "text-amber-400 bg-amber-500/10 border-amber-500/20";
-  if (course.level === "Advanced") levelColor = "text-[#ff0000] bg-[#ff0000]/15 border-[#ff0000]/30 shadow-[0_0_10px_rgba(255,0,0,0.15)]";
+  let levelColor = "text-zinc-400 light:text-muted bg-white/5 light:bg-surface-elevated border-white/10 light:border-border";
+  if (course.level === "Beginner") levelColor = "text-emerald-400 light:text-emerald-700 bg-emerald-500/10 border-emerald-500/20";
+  if (course.level === "Intermediate") levelColor = "text-amber-400 light:text-amber-700 bg-amber-500/10 border-amber-500/20";
+  if (course.level === "Advanced") levelColor = "text-[#ff0000] light:text-red-700 bg-[#ff0000]/15 light:bg-red-500/10 border-[#ff0000]/30 shadow-[0_0_10px_rgba(255,0,0,0.15)] light:shadow-none";
 
   return (
     <Link href={`/courses/${course.slug}`} className="group block h-full">
       <div
-        className="relative h-full flex flex-col rounded-2xl border border-white/10 bg-white/[0.02] backdrop-blur-sm overflow-hidden transition-all duration-300 hover:-translate-y-1 hover:border-white/20"
+        className="relative h-full flex flex-col rounded-2xl border border-white/10 light:border-border bg-white/[0.02] light:bg-card light:shadow-sm backdrop-blur-sm overflow-hidden transition-all duration-300 hover:-translate-y-1 hover:border-white/20 light:hover:border-accent/40 light:hover:shadow-md"
         style={{
+          ...getSubjectBadgeStyle(accentColor),
           boxShadow: "0 0 0 0 transparent",
         }}
         onMouseEnter={(e) => {
@@ -82,22 +84,19 @@ function CourseCard({ course }: CourseCardProps) {
         }}
       >
         {/* Left accent bar */}
-        <div
-          className="absolute left-0 top-0 bottom-0 w-[3px] rounded-l-2xl z-20"
-          style={{ backgroundColor: accentColor }}
-        />
+        <div className="accent-bar-bg absolute left-0 top-0 bottom-0 w-[3px] rounded-l-2xl z-20" />
 
         {/* NEW Badge */}
         {isNew && (
           <div className="absolute top-0 right-0 z-30">
-            <div className="bg-accent text-black text-[10px] font-black px-3 py-1 tracking-wider uppercase rounded-bl-xl shadow-[0_0_15px_rgba(var(--color-accent),0.5)] flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-black animate-pulse" /> NEW
+            <div className="bg-accent text-black light:text-accent-foreground text-[10px] font-black px-3 py-1 tracking-wider uppercase rounded-bl-xl shadow-[0_0_15px_rgba(var(--color-accent),0.5)] flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-black light:bg-accent-foreground animate-pulse" /> NEW
             </div>
           </div>
         )}
 
         {/* Cover image or gradient placeholder */}
-        <div className="relative w-full aspect-[16/9] shrink-0 overflow-hidden bg-[#0d0d0d]">
+        <div className="relative w-full aspect-[16/9] shrink-0 overflow-hidden bg-[#0d0d0d] light:bg-surface-elevated">
           {course.coverImage ? (
             <img
               src={course.coverImage}
@@ -105,31 +104,18 @@ function CourseCard({ course }: CourseCardProps) {
               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
             />
           ) : (
-            <div
-              className="w-full h-full"
-              style={{
-                background: `linear-gradient(135deg, ${accentColor}18 0%, #0d0d0d 100%)`,
-              }}
-            >
+            <div className="course-placeholder-bg w-full h-full">
               {/* Decorative grid */}
-              <div
-                className="absolute inset-0 opacity-[0.06]"
-                style={{
-                  backgroundImage:
-                    "linear-gradient(#fff 1px, transparent 1px), linear-gradient(to right, #fff 1px, transparent 1px)",
-                  backgroundSize: "30px 30px",
-                }}
-              />
+              <div className="course-placeholder-grid absolute inset-0 opacity-[0.06] light:opacity-[0.09]" />
               <div className="absolute inset-0 flex items-center justify-center">
-                <Icon
-                  className="w-16 h-16 opacity-10"
-                  style={{ color: accentColor }}
-                />
+                <Icon className="accent-icon-color w-16 h-16 opacity-10 light:opacity-20" />
               </div>
             </div>
           )}
-          {/* Dark gradient overlay */}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0d0d0d] via-transparent to-transparent" />
+          {/* Dark gradient overlay (hidden in Light Mode for crisp cover images) */}
+          {course.coverImage && (
+            <div className="absolute inset-0 bg-gradient-to-t from-[#0d0d0d] via-transparent to-transparent light:hidden" />
+          )}
         </div>
 
         {/* Card body */}
@@ -145,13 +131,13 @@ function CourseCard({ course }: CourseCardProps) {
             >
               <Icon className="w-5 h-5" style={{ color: accentColor }} />
             </div>
-            <h3 className="text-lg font-bold text-white leading-tight font-display group-hover:text-white transition-colors pt-1">
+            <h3 className="text-lg font-bold text-white light:text-foreground leading-tight font-display group-hover:text-white light:group-hover:text-accent transition-colors pt-1">
               {course.name}
             </h3>
           </div>
 
           {/* Description */}
-          <p className="text-sm text-zinc-500 leading-relaxed mb-auto line-clamp-2">
+          <p className="text-sm text-zinc-500 light:text-muted leading-relaxed mb-auto line-clamp-2">
             {course.description || "Explore comprehensive notes and chapters for this subject."}
           </p>
 
@@ -173,16 +159,16 @@ function CourseCard({ course }: CourseCardProps) {
           </div>
 
           {/* Divider */}
-          <div className="my-4 border-t border-white/5" />
+          <div className="my-4 border-t border-white/5 light:border-border" />
 
           {/* Footer stats + CTA */}
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3 font-mono text-xs text-zinc-500">
+            <div className="flex items-center gap-3 font-mono text-xs text-zinc-500 light:text-muted">
               <span className="flex items-center gap-1">
                 <BookOpen className="w-3.5 h-3.5" />
                 {course.chapterCount} {course.chapterCount === 1 ? "Chapter" : "Chapters"}
               </span>
-              <span className="w-1 h-1 rounded-full bg-zinc-700" />
+              <span className="w-1 h-1 rounded-full bg-zinc-700 light:bg-border" />
               <span className="flex items-center gap-1">
                 <FileText className="w-3.5 h-3.5" />
                 {course.noteCount} Notes
@@ -258,20 +244,16 @@ export function FilteredCoursesGrid({ courses, hideFilters = false, limit }: Fil
       {!hideFilters && (
       <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 mb-10">
         {/* Filter tabs */}
-        <div className="flex items-center gap-2 p-1 bg-white/[0.03] border border-white/10 rounded-full">
+        <div className="flex items-center gap-2 p-1 bg-white/[0.03] light:bg-card border border-white/10 light:border-border rounded-full">
           {LEVELS.map((level) => (
             <button
               key={level}
               onClick={() => setActiveLevel(level)}
-              className="px-4 py-1.5 rounded-full text-sm font-medium transition-all duration-200"
-              style={
+              className={`px-4 py-1.5 rounded-full text-sm font-medium transition-all duration-200 cursor-pointer ${
                 activeLevel === level
-                  ? {
-                      backgroundColor: "#E2C6B9",
-                      color: "#000",
-                    }
-                  : { color: "#71717a" }
-              }
+                  ? "bg-accent text-accent-foreground shadow-sm"
+                  : "text-zinc-500 light:text-muted hover:text-zinc-200 light:hover:text-foreground"
+              }`}
             >
               {level}
             </button>
@@ -280,13 +262,13 @@ export function FilteredCoursesGrid({ courses, hideFilters = false, limit }: Fil
 
         {/* Search input */}
         <div className="relative flex-1 w-full sm:max-w-xs">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500 light:text-muted" />
           <input
             type="text"
             placeholder="Search subjects..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 bg-white/[0.03] border border-white/10 rounded-full text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-accent/50 transition-colors"
+            className="w-full pl-9 pr-4 py-2 bg-white/[0.03] light:bg-card border border-white/10 light:border-border rounded-full text-sm text-white light:text-foreground placeholder-zinc-600 light:placeholder:text-muted focus:outline-none focus:border-accent/50 transition-colors"
           />
         </div>
 
@@ -295,18 +277,18 @@ export function FilteredCoursesGrid({ courses, hideFilters = false, limit }: Fil
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortOption)}
-            className="appearance-none bg-white/[0.03] border border-white/10 rounded-full text-sm text-zinc-300 pl-4 pr-10 py-2 focus:outline-none focus:border-accent/50 transition-colors cursor-pointer"
+            className="appearance-none bg-white/[0.03] light:bg-card border border-white/10 light:border-border rounded-full text-sm text-zinc-300 light:text-foreground pl-4 pr-10 py-2 focus:outline-none focus:border-accent/50 transition-colors cursor-pointer"
           >
-            <option value="newest" className="bg-[#0d0d0d]">Recently Added</option>
-            <option value="popular" className="bg-[#0d0d0d]">Most Comprehensive</option>
-            <option value="az" className="bg-[#0d0d0d]">Alphabetical (A-Z)</option>
-            <option value="za" className="bg-[#0d0d0d]">Alphabetical (Z-A)</option>
+            <option value="newest" className="bg-[#0d0d0d] light:bg-card light:text-foreground">Recently Added</option>
+            <option value="popular" className="bg-[#0d0d0d] light:bg-card light:text-foreground">Most Comprehensive</option>
+            <option value="az" className="bg-[#0d0d0d] light:bg-card light:text-foreground">Alphabetical (A-Z)</option>
+            <option value="za" className="bg-[#0d0d0d] light:bg-card light:text-foreground">Alphabetical (Z-A)</option>
           </select>
-          <ArrowDownAZ className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500 pointer-events-none" />
+          <ArrowDownAZ className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500 light:text-muted pointer-events-none" />
         </div>
 
         {/* Results count */}
-        <p className="text-xs text-zinc-600 font-mono ml-auto shrink-0 hidden lg:block">
+        <p className="text-xs text-zinc-600 light:text-muted font-mono ml-auto shrink-0 hidden lg:block">
           {filtered.length} {filtered.length === 1 ? "subject" : "subjects"} found
         </p>
       </div>
@@ -320,9 +302,9 @@ export function FilteredCoursesGrid({ courses, hideFilters = false, limit }: Fil
           ))}
         </div>
       ) : (
-        <div className="py-24 text-center border border-dashed border-white/10 rounded-2xl flex flex-col items-center gap-4">
-          <SlidersHorizontal className="w-10 h-10 text-zinc-700" />
-          <p className="text-zinc-500 text-sm">
+        <div className="py-24 text-center border border-dashed border-white/10 light:border-border rounded-2xl flex flex-col items-center gap-4">
+          <SlidersHorizontal className="w-10 h-10 text-zinc-700 light:text-muted" />
+          <p className="text-zinc-500 light:text-muted text-sm">
             No subjects match your filters.{" "}
             <button
               onClick={() => { setActiveLevel("All"); setSearchQuery(""); }}

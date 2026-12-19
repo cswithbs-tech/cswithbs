@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Poster from '@/models/Poster';
 
-export const revalidate = 60; // Cache for 60 seconds
+export const revalidate = 300; // Cache for 5 minutes
 
 export async function GET() {
   try {

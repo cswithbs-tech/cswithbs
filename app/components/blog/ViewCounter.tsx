@@ -10,9 +10,14 @@ export function ViewCounter({ slug }: { slug: string }) {
     // 1. Wait for session to load
     if (status === "loading") return;
 
-    // 2. Ignore views from staff members (Admins, Editors, Authors)
-    const userRoles = (session?.user as any)?.roles || [];
-    if (["super_admin", "admin", "editor", "author"].includes(userRoles)) {
+    // 2. Ignore views from staff members (Admins, Editors, Authors, Writers)
+    const userRoles = (session?.user as any)?.roles;
+    if (
+      Array.isArray(userRoles) &&
+      userRoles.some((r: string) =>
+        ["SUPER_ADMIN", "ADMIN", "WRITER", "EDITOR"].includes(String(r).toUpperCase())
+      )
+    ) {
       return;
     }
 

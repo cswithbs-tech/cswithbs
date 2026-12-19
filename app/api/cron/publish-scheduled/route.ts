@@ -2,18 +2,29 @@ import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Post from '@/models/Post';
 import { revalidatePath } from 'next/cache';
+import { CRON_JOBS_ENABLED, disabledFeatureResponse } from '@/lib/features';
 
 // This route is called by an external Cron Service (e.g. GitHub Actions, Cron-Job.org)
 export async function GET(request: Request) {
+    if (!CRON_JOBS_ENABLED) {
+        return disabledFeatureResponse('Automatic cron jobs');
+    }
+
     try {
         const { searchParams } = new URL(request.url);
         const key = searchParams.get('key');
 
         // SECURITY CHECK
-        // You must set CRON_SECRET in your .env.local variables
-        const CRON_SECRET = process.env.CRON_SECRET || 'my_fallback_secret_key_123';
-        
-        if (key !== CRON_SECRET) {
+        // CRON_SECRET must be explicitly configured in environment variables
+        const CRON_SECRET = process.env.CRON_SECRET;
+        if (!CRON_SECRET) {
+            return NextResponse.json({ error: 'Cron secret not configured' }, { status: 503 });
+        }
+
+        const authHeader = request.headers.get('authorization');
+        const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+
+        if (key !== CRON_SECRET && bearerToken !== CRON_SECRET) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
 

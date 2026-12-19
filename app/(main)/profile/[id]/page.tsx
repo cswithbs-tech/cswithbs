@@ -103,8 +103,8 @@ export default function UserProfilePage({
   if (!user) {
     return (
       <Container className="py-20 text-center min-h-screen flex flex-col items-center justify-center">
-        <h1 className="text-2xl font-bold text-white mb-4">User not found</h1>
-        <p className="text-zinc-500 mb-8">
+        <h1 className="text-2xl font-bold text-white light:text-foreground mb-4">User not found</h1>
+        <p className="text-zinc-500 light:text-muted mb-8">
           The profile you are looking for does not exist or has been removed.
         </p>
         <Button variant="outline" onClick={() => router.push("/")}>
@@ -125,13 +125,13 @@ export default function UserProfilePage({
       return null;
 
     return (
-      <div className="flex gap-4 pt-4 border-t border-white/5 mt-6">
+      <div className="flex gap-4 pt-4 border-t border-white/5 light:border-border mt-6">
         {user.socialLinks.twitter && (
           <a
             href={user.socialLinks.twitter}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-zinc-400 hover:text-[#1DA1F2] transition-colors"
+            className="text-zinc-400 light:text-muted hover:text-[#1DA1F2] transition-colors"
           >
             <Twitter size={20} />
           </a>
@@ -141,7 +141,7 @@ export default function UserProfilePage({
             href={user.socialLinks.linkedin}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-zinc-400 hover:text-[#0A66C2] transition-colors"
+            className="text-zinc-400 light:text-muted hover:text-[#0A66C2] transition-colors"
           >
             <Linkedin size={20} />
           </a>
@@ -151,7 +151,7 @@ export default function UserProfilePage({
             href={user.socialLinks.github}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-zinc-400 hover:text-white transition-colors"
+            className="text-zinc-400 light:text-muted hover:text-white light:hover:text-foreground transition-colors"
           >
             <Github size={20} />
           </a>
@@ -161,7 +161,7 @@ export default function UserProfilePage({
             href={user.socialLinks.website}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-zinc-400 hover:text-accent transition-colors"
+            className="text-zinc-400 light:text-muted hover:text-accent transition-colors"
           >
             <Globe size={20} />
           </a>
@@ -174,13 +174,13 @@ export default function UserProfilePage({
     <Container className="pt-32 pb-20 min-h-screen">
       <div className="max-w-3xl mx-auto space-y-8">
         {/* Main Profile Card */}
-        <div className="bg-[#0D0D0D] border border-white/5 rounded-2xl p-8 relative overflow-hidden shadow-2xl">
+        <div className="bg-[#0D0D0D] light:bg-card border border-white/5 light:border-border light:shadow-sm rounded-2xl p-8 relative overflow-hidden shadow-2xl">
           {/* Ambient Background Glow */}
           <div className="absolute top-0 right-0 w-64 h-64 bg-accent/5 rounded-full blur-[100px] pointer-events-none"></div>
 
           <div className="flex flex-col md:flex-row gap-8 items-start relative z-10">
             <div className="shrink-0">
-              <div className="h-28 w-28 rounded-full bg-zinc-800 border-4 border-[#121212] flex items-center justify-center text-4xl font-bold text-white overflow-hidden shadow-xl">
+              <div className="h-28 w-28 rounded-full bg-zinc-800 light:bg-surface-elevated border-4 border-[#121212] light:border-card flex items-center justify-center text-4xl font-bold text-white light:text-foreground overflow-hidden shadow-xl">
                 {user.image ? (
                   /* eslint-disable-next-line @next/next/no-img-element */
                   <img
@@ -197,7 +197,7 @@ export default function UserProfilePage({
             <div className="flex-1 w-full">
               <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-4">
                 <div>
-                  <h1 className="text-3xl font-bold text-white mb-2 flex items-center gap-3">
+                  <h1 className="text-3xl font-bold text-white light:text-foreground mb-2 flex items-center gap-3">
                     {user.name}
                     {user.roles?.includes("SUPER_ADMIN") && (
                       <Crown className="w-6 h-6 text-amber-400 drop-shadow-[0_0_5px_rgba(251,191,36,0.6)]" />
@@ -248,11 +248,11 @@ export default function UserProfilePage({
                 )}
               </div>
 
-              <p className="text-zinc-300 leading-relaxed mb-6">
+              <p className="text-zinc-300 light:text-[#37332E] leading-relaxed mb-6">
                 {user.bio || "No bio"}
               </p>
 
-              <div className="flex flex-wrap gap-6 text-sm text-zinc-500">
+              <div className="flex flex-wrap gap-6 text-sm text-zinc-500 light:text-muted">
                 {user.createdAt && (
                   <div className="flex items-center gap-2" title="Joined Date">
                     <Calendar size={16} />
@@ -298,8 +298,8 @@ export default function UserProfilePage({
 
         {/* Published Articles (For Writers/Admins) */}
         {user.roles?.some((r: string) => ["SUPER_ADMIN", "ADMIN", "WRITER"].includes(r)) && user.posts && user.posts.length > 0 && (
-          <div className="bg-[#0D0D0D] border border-white/5 rounded-2xl p-8">
-            <h2 className="text-xl font-bold text-white mb-6 flex items-center gap-2">
+          <div className="bg-[#0D0D0D] light:bg-card border border-white/5 light:border-border light:shadow-sm rounded-2xl p-8">
+            <h2 className="text-xl font-bold text-white light:text-foreground mb-6 flex items-center gap-2">
               <PenTool className="text-accent" />
               Published Articles
             </h2>
@@ -326,9 +326,9 @@ export default function UserProfilePage({
 
         {/* Collaborative Research */}
         {user.collaborations && user.collaborations.length > 0 && (
-        <div className="bg-[#0D0D0D] border border-white/5 rounded-2xl p-8">
+        <div className="bg-[#0D0D0D] light:bg-card border border-white/5 light:border-border light:shadow-sm rounded-2xl p-8">
           <div className="flex items-center justify-between mb-6">
-            <h2 className="text-xl font-bold text-white flex items-center gap-2">
+            <h2 className="text-xl font-bold text-white light:text-foreground flex items-center gap-2">
               <FileText className="text-accent" />
               Collaborative Works
             </h2>
@@ -339,13 +339,13 @@ export default function UserProfilePage({
           
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
              {user.collaborations.map((collab: any) => (
-               <a key={collab._id} href={`/research/collaborations/${collab.slug}`} className="group flex gap-4 p-4 rounded-xl border border-white/5 bg-white/5 hover:bg-white/10 hover:border-accent/30 transition-all">
-                  <div className={`w-24 h-32 shrink-0 bg-black rounded-lg overflow-hidden relative flex flex-col items-center justify-center ${!collab.image ? 'border border-white/10' : ''}`}>
+               <a key={collab._id} href={`/research/collaborations/${collab.slug}`} className="group flex gap-4 p-4 rounded-xl border border-white/5 light:border-border bg-white/5 light:bg-background hover:bg-white/10 light:hover:bg-surface-elevated hover:border-accent/30 transition-all">
+                  <div className={`w-24 h-32 shrink-0 bg-black light:bg-surface-elevated rounded-lg overflow-hidden relative flex flex-col items-center justify-center ${!collab.image ? 'border border-white/10 light:border-border' : ''}`}>
                      {collab.image ? (
                         /* eslint-disable-next-line @next/next/no-img-element */
                         <img src={collab.image} alt={collab.title} className="w-full h-full object-cover opacity-80 group-hover:opacity-100 group-hover:scale-105 transition-all duration-500" />
                      ) : (
-                        <AlignLeft size={24} className="text-zinc-600 opacity-50 mb-2" />
+                        <AlignLeft size={24} className="text-zinc-600 light:text-muted opacity-50 mb-2" />
                      )}
                      <div className="absolute top-1 left-1 bg-black/60 backdrop-blur-md rounded px-1.5 py-0.5 text-[10px] font-bold text-white border border-white/10 flex items-center gap-1">
                        {collab.type === 'Poster' ? <FileText size={10} className="text-blue-400" /> : <AlignLeft size={10} className="text-amber-400" />} {collab.type}
@@ -353,10 +353,10 @@ export default function UserProfilePage({
                   </div>
                   <div className="flex flex-col justify-center space-y-1">
                      <p className="text-[10px] font-bold text-accent tracking-widest uppercase">{collab.event}</p>
-                     <h3 className="text-sm font-bold text-zinc-100 leading-snug group-hover:text-white transition-colors line-clamp-2">
+                     <h3 className="text-sm font-bold text-zinc-100 light:text-foreground leading-snug group-hover:text-white light:group-hover:text-accent transition-colors line-clamp-2">
                        {collab.title}
                      </h3>
-                     <p className="text-xs text-zinc-400">Mentored by {collab.mentor}</p>
+                     <p className="text-xs text-zinc-400 light:text-muted">Mentored by {collab.mentor}</p>
                   </div>
                </a>
              ))}
@@ -366,8 +366,8 @@ export default function UserProfilePage({
 
         {/* Public Activity Feed (Visible only for Writers/Admins) */}
         {user.roles?.some((r: string) => ["SUPER_ADMIN", "ADMIN", "WRITER"].includes(r)) && (
-          <div className="bg-[#0D0D0D] border border-white/5 rounded-2xl p-8">
-            <h2 className="text-xl font-bold text-white mb-6 flex items-center gap-2">
+          <div className="bg-[#0D0D0D] light:bg-card border border-white/5 light:border-border light:shadow-sm rounded-2xl p-8">
+            <h2 className="text-xl font-bold text-white light:text-foreground mb-6 flex items-center gap-2">
               <MessageSquare className="text-accent" />
               Public Activity
             </h2>
@@ -381,12 +381,12 @@ export default function UserProfilePage({
                 {publicComments.map((c) => (
                   <div
                     key={c._id}
-                    className="p-4 border border-white/5 rounded-xl bg-white/5"
+                    className="p-4 border border-white/5 light:border-border rounded-xl bg-white/5 light:bg-background"
                   >
-                    <p className="text-zinc-300 text-sm mb-3">"{c.content}"</p>
-                    <div className="text-xs text-zinc-500 flex gap-2">
+                    <p className="text-zinc-300 light:text-[#37332E] text-sm mb-3">"{c.content}"</p>
+                    <div className="text-xs text-zinc-500 light:text-muted flex gap-2">
                       <span>{new Date(c.createdAt).toLocaleDateString()}</span>
-                      <span className="text-zinc-600">•</span>
+                      <span className="text-zinc-600 light:text-muted">•</span>
                       {c.post ? (
                         <a
                           href={`/blog/${c.post.slug}`}
@@ -402,7 +402,7 @@ export default function UserProfilePage({
                 ))}
               </div>
             ) : (
-              <div className="text-center py-12 text-zinc-500 border border-dashed border-white/10 rounded-xl">
+              <div className="text-center py-12 text-zinc-500 light:text-muted border border-dashed border-white/10 light:border-border rounded-xl">
                 No public activity to show.
               </div>
             )}

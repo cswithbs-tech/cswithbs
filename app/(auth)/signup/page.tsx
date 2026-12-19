@@ -143,10 +143,10 @@ export default function SignupPage() {
 
       <div className="relative mb-6">
         <div className="absolute inset-0 flex items-center">
-          <span className="w-full border-t border-white/10" />
+          <span className="w-full border-t border-white/10 light:border-border" />
         </div>
         <div className="relative flex justify-center text-xs uppercase">
-          <span className="bg-[#000000] px-2 text-zinc-500">
+          <span className="bg-[#000000] light:bg-card px-2 text-zinc-500 light:text-muted">
             Or continue with
           </span>
         </div>
@@ -202,11 +202,11 @@ export default function SignupPage() {
             {loading ? "Creating..." : "Create Account"}
           </Button>
 
-          <p className="text-center text-sm text-zinc-500 mt-4">
+          <p className="text-center text-sm text-zinc-500 light:text-muted mt-4">
             Already have an account?{" "}
             <Link
               href="/login"
-              className="font-medium text-white hover:text-accent transition-colors"
+              className="font-medium text-white light:text-foreground hover:text-accent transition-colors"
             >
               Sign in
             </Link>

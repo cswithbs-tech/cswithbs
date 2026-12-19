@@ -60,12 +60,12 @@ export const NewsletterForm = ({ initialEmail = '', isSubscribed = false, varian
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:border-accent focus:bg-white/10 w-full transition-all outline-none placeholder:text-zinc-500"
+            className="bg-white/5 light:bg-background border border-white/10 light:border-border rounded-xl px-4 py-3 text-sm text-white light:text-foreground focus:border-accent focus:bg-white/10 light:focus:bg-card w-full transition-all outline-none placeholder:text-zinc-500 light:placeholder:text-muted"
           />
           <button 
             type="submit" 
             disabled={loading || isSubscribed}
-            className="bg-accent text-black w-full px-4 py-3 rounded-xl font-bold text-sm hover:bg-accent/90 transition-transform active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="bg-accent text-black light:text-accent-foreground w-full px-4 py-3 rounded-xl font-bold text-sm hover:bg-accent/90 transition-transform active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {loading ? 'Joining...' : isSubscribed ? 'Subscribed' : 'Subscribe Free'}
           </button>
@@ -86,7 +86,7 @@ export const NewsletterForm = ({ initialEmail = '', isSubscribed = false, varian
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="flex-1 bg-transparent border border-white/10 rounded p-3 text-white placeholder:text-zinc-600 focus:outline-none focus:border-accent transition-colors" 
+                    className="flex-1 bg-transparent light:bg-card border border-white/10 light:border-border rounded p-3 text-white light:text-foreground placeholder:text-zinc-600 light:placeholder:text-muted focus:outline-none focus:border-accent transition-colors" 
                 />
                 <Button className="w-full sm:w-auto px-6 whitespace-nowrap" disabled={loading || isSubscribed}>
                     {loading ? 'Joining...' : isSubscribed ? 'Subscribed' : 'Subscribe'}

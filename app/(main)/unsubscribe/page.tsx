@@ -53,18 +53,18 @@ function UnsubscribeContent() {
   return (
     <div className="min-h-[70vh] flex items-center justify-center py-20 px-4">
       <Container className="max-w-md w-full">
-        <div className="bg-zinc-900/60 border border-white/10 rounded-2xl p-8 backdrop-blur-xl shadow-2xl text-center relative overflow-hidden">
+        <div className="bg-zinc-900/60 light:bg-card border border-white/10 light:border-border rounded-2xl p-8 backdrop-blur-xl shadow-2xl light:shadow-lg text-center relative overflow-hidden">
           {/* Subtle gold accent glow */}
           <div className="absolute top-0 left-1/2 -translate-x-1/2 w-48 h-1 bg-gradient-to-r from-transparent via-amber-500 to-transparent" />
 
           {status === "success" ? (
             <div className="space-y-6 animate-fade-in">
-              <div className="w-16 h-16 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto">
+              <div className="w-16 h-16 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 light:text-emerald-600 flex items-center justify-center mx-auto">
                 <CheckCircle2 size={32} />
               </div>
               <div className="space-y-2">
-                <h1 className="text-2xl font-serif font-bold text-white">Unsubscribed</h1>
-                <p className="text-sm text-zinc-400 leading-relaxed">
+                <h1 className="text-2xl font-serif font-bold text-white light:text-foreground">Unsubscribed</h1>
+                <p className="text-sm text-zinc-400 light:text-muted leading-relaxed">
                   {message || "You have been successfully removed from our newsletter list. You will no longer receive periodic updates from CSwithBS."}
                 </p>
               </div>
@@ -78,19 +78,19 @@ function UnsubscribeContent() {
             </div>
           ) : (
             <div className="space-y-6">
-              <div className="w-16 h-16 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mx-auto">
+              <div className="w-16 h-16 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-400 light:text-amber-600 flex items-center justify-center mx-auto">
                 <MailX size={30} />
               </div>
 
               <div className="space-y-2">
-                <h1 className="text-2xl font-serif font-bold text-white">Unsubscribe from Newsletter</h1>
-                <p className="text-sm text-zinc-400 leading-relaxed">
+                <h1 className="text-2xl font-serif font-bold text-white light:text-foreground">Unsubscribe from Newsletter</h1>
+                <p className="text-sm text-zinc-400 light:text-muted leading-relaxed">
                   We're sorry to see you go! Enter your email address below to confirm unsubscription from CSwithBS updates.
                 </p>
               </div>
 
               {status === "error" && (
-                <div className="flex items-center gap-2 p-3 bg-red-500/10 border border-red-500/20 rounded-lg text-xs text-red-400 text-left">
+                <div className="flex items-center gap-2 p-3 bg-red-500/10 border border-red-500/20 rounded-lg text-xs text-red-400 light:text-red-600 text-left">
                   <AlertCircle size={16} className="shrink-0" />
                   <span>{message}</span>
                 </div>
@@ -98,7 +98,7 @@ function UnsubscribeContent() {
 
               <form onSubmit={handleUnsubscribe} className="space-y-4 text-left">
                 <div>
-                  <label htmlFor="email" className="block text-xs font-mono text-zinc-400 uppercase tracking-wider mb-2">
+                  <label htmlFor="email" className="block text-xs font-mono text-zinc-400 light:text-muted uppercase tracking-wider mb-2">
                     Email Address
                   </label>
                   <input
@@ -108,7 +108,7 @@ function UnsubscribeContent() {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="your@email.com"
-                    className="w-full bg-black/50 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-amber-500 transition-colors"
+                    className="w-full bg-black/50 light:bg-background border border-white/10 light:border-border rounded-xl px-4 py-3 text-sm text-white light:text-foreground focus:outline-none focus:border-amber-500 transition-colors"
                   />
                 </div>
 
@@ -127,9 +127,9 @@ function UnsubscribeContent() {
                 </Button>
               </form>
 
-              <p className="text-xs text-zinc-500">
+              <p className="text-xs text-zinc-500 light:text-muted">
                 Changed your mind?{" "}
-                <Link href="/" className="text-amber-400 hover:underline">
+                <Link href="/" className="text-amber-400 light:text-amber-600 hover:underline">
                   Stay subscribed
                 </Link>
               </p>

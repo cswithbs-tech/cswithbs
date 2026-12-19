@@ -14,8 +14,8 @@ const SLIDES = [
       "Exploring nature-inspired optimization: from Artificial Hummingbird to Reptile Search Algorithms.",
     cta: "Explore Research",
     href: "",
-    image: "/images/Research/R_Carousel_3.png", 
-    mobileImage: "/images/Research/Mobile_R-1.png",
+    image: "/images/Research/R_Carousel_3.webp",
+    mobileImage: "/images/Research/Mobile_R-1.webp",
     hideText: true,
     gradient: "from-[#1a0a00] via-[#0d0d0d] to-[#0d0d0d]",
     orb1: "bg-[#E2C6B9]/20",
@@ -31,8 +31,8 @@ const SLIDES = [
       "Deep learning models for early detection and classification of crop diseases.",
     cta: "View Papers",
     href: "",
-    image: "/images/Research/R_Carousel_2.png",
-    mobileImage: "/images/Research/Mobile_R-3.png",
+    image: "/images/Research/R_Carousel_2.webp",
+    mobileImage: "/images/Research/Mobile_R-3.webp",
     hideText: false,
     features: [
       { label: "Disease Detection", desc: "Identifying blights early" },
@@ -53,8 +53,8 @@ const SLIDES = [
       "Advanced segmentation and classification techniques for robust medical diagnosis.",
     cta: "Learn More",
     href: "",
-    image: "/images/Research/R_Carousel_4.png", 
-    mobileImage: "/images/Research/Mobile_R-4.png",
+    image: "/images/Research/R_Carousel_4.webp",
+    mobileImage: "/images/Research/Mobile_R-4.webp",
     hideText: true,
     gradient: "from-[#0d0619] via-[#0d0d0d] to-[#0d0d0d]",
     orb1: "bg-purple-500/15",
@@ -91,7 +91,7 @@ export function ResearchCarouselClient() {
   const slide = SLIDES[current];
 
   return (
-    <div className="relative w-full overflow-hidden rounded-3xl border border-white/10 bg-[#0a0a0a] md:min-h-[550px] shadow-2xl shadow-black/50 group">
+    <div className="relative w-full overflow-hidden rounded-3xl border border-white/10 light:border-border bg-[#0a0a0a] md:min-h-[550px] shadow-2xl shadow-black/50 light:shadow-xl light:shadow-black/15 group">
       {/* Background layer */}
       <div className="relative md:absolute md:inset-0 w-full h-full">
         {slide.image ? (

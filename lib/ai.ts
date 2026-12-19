@@ -1,8 +1,13 @@
 import cloudinary from "@/lib/cloudinary";
 import dbConnect from "@/lib/db";
 import Media from "@/models/Media";
+import { AI_FEATURES_ENABLED } from "@/lib/features";
 
 export async function getGeminiApiKey(): Promise<string> {
+  if (!AI_FEATURES_ENABLED) {
+    throw new Error("AI Studio and Gemini API key usage are disabled until the next upgrade.");
+  }
+
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) {
     throw new Error(
@@ -26,8 +31,8 @@ export async function testGeminiConnection(): Promise<{ ok: boolean; model?: str
   let apiKey: string;
   try {
     apiKey = await getGeminiApiKey();
-  } catch (err: any) {
-    return { ok: false, error: err.message };
+  } catch (err: unknown) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 
   const start = Date.now();
@@ -52,8 +57,8 @@ export async function testGeminiConnection(): Promise<{ ok: boolean; model?: str
 
       const errData = await res.json().catch(() => ({}));
       lastError = errData.error?.message || `API returned status ${res.status}`;
-    } catch (err: any) {
-      lastError = err.message || "Failed to reach Google Gemini API.";
+    } catch (err: unknown) {
+      lastError = err instanceof Error ? err.message : "Failed to reach Google Gemini API.";
     }
   }
 
@@ -172,8 +177,8 @@ YOU MUST RESPOND ONLY WITH A VALID JSON OBJECT WITH THE FOLLOWING EXACT SCHEMA:
         const errJson = await res.json().catch(() => ({}));
         lastError = errJson.error?.message || `Status ${res.status}`;
       }
-    } catch (err: any) {
-      lastError = err.message || "Network error";
+    } catch (err: unknown) {
+      lastError = err instanceof Error ? err.message : "Network error";
     }
   }
 
@@ -183,20 +188,24 @@ YOU MUST RESPOND ONLY WITH A VALID JSON OBJECT WITH THE FOLLOWING EXACT SCHEMA:
 
   const parsed = robustJsonParse(jsonResponseText);
 
+  const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
+  const titleVal = str(parsed.title, topic);
+  const excerptVal = str(parsed.excerpt);
+
   const result: GeneratedDraftResult = {
-    title: parsed.title || topic,
-    slug: (parsed.slug || topic)
+    title: titleVal,
+    slug: str(parsed.slug, topic)
       .toLowerCase()
       .trim()
       .replace(/[^\w\s-]/g, "")
       .replace(/[\s_-]+/g, "-")
       .replace(/^-+|-+$/g, ""),
-    excerpt: parsed.excerpt || "",
-    tags: Array.isArray(parsed.tags) ? parsed.tags : ["Computer Science", "Academic"],
-    seoTitle: parsed.seoTitle || parsed.title || topic,
-    seoDescription: parsed.seoDescription || parsed.excerpt || "",
-    contentHtml: parsed.contentHtml || "<p>Draft content generated.</p>",
-    imagePrompt: parsed.imagePrompt || `3D isometric illustration of ${topic}, dark aesthetic`,
+    excerpt: excerptVal,
+    tags: Array.isArray(parsed.tags) ? (parsed.tags as string[]) : ["Computer Science", "Academic"],
+    seoTitle: str(parsed.seoTitle, titleVal),
+    seoDescription: str(parsed.seoDescription, excerptVal),
+    contentHtml: str(parsed.contentHtml, "<p>Draft content generated.</p>"),
+    imagePrompt: str(parsed.imagePrompt, `3D isometric illustration of ${topic}, dark aesthetic`),
     modelUsed: successfulModel || "gemini-flash-lite-latest",
   };
 
@@ -266,7 +275,7 @@ export async function generateAndUploadCoverImage(
   return uploadResult.secure_url;
 }
 
-function robustJsonParse(text: string): any {
+function robustJsonParse(text: string): Record<string, unknown> {
   let clean = text.trim();
   if (clean.startsWith("```json")) {
     clean = clean.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
@@ -324,7 +333,7 @@ export async function callGeminiChat(
   for (const model of modelOrder) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-      const payload: any = {
+      const payload: Record<string, unknown> = {
         contents: history,
         generationConfig: {
           temperature: 0.7,
@@ -356,8 +365,8 @@ export async function callGeminiChat(
       if (text) {
         return { text, modelUsed: model };
       }
-    } catch (err: any) {
-      lastError = err.message || "Failed to call model";
+    } catch (err: unknown) {
+      lastError = err instanceof Error ? err.message : "Failed to call model";
     }
   }
 
@@ -459,21 +468,26 @@ Respond ONLY with a valid JSON object matching this exact schema:
       const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
       if (rawText) {
         const parsed = robustJsonParse(rawText);
+        const verdictRaw = typeof parsed.verdict === "string" ? parsed.verdict : "";
+        const verdict: "APPROVE" | "NEEDS_REVISION" | "REJECT" =
+          verdictRaw === "APPROVE" || verdictRaw === "NEEDS_REVISION" || verdictRaw === "REJECT"
+            ? verdictRaw
+            : "NEEDS_REVISION";
         return {
           score: typeof parsed.score === "number" ? Math.min(100, Math.max(0, parsed.score)) : 75,
-          verdict: ["APPROVE", "NEEDS_REVISION", "REJECT"].includes(parsed.verdict) ? parsed.verdict : "NEEDS_REVISION",
-          summary: parsed.summary || "Editorial inspection complete.",
-          strengths: Array.isArray(parsed.strengths) ? parsed.strengths : ["Well-structured topic."],
-          issues: Array.isArray(parsed.issues) ? parsed.issues : [],
-          suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : [],
+          verdict,
+          summary: typeof parsed.summary === "string" ? parsed.summary : "Editorial inspection complete.",
+          strengths: Array.isArray(parsed.strengths) ? (parsed.strengths as string[]) : ["Well-structured topic."],
+          issues: Array.isArray(parsed.issues) ? (parsed.issues as string[]) : [],
+          suggestions: Array.isArray(parsed.suggestions) ? (parsed.suggestions as string[]) : [],
           seoScore: typeof parsed.seoScore === "number" ? parsed.seoScore : 80,
-          readability: parsed.readability || "Standard",
-          technicalDepth: parsed.technicalDepth || "Moderate",
+          readability: typeof parsed.readability === "string" ? parsed.readability : "Standard",
+          technicalDepth: typeof parsed.technicalDepth === "string" ? parsed.technicalDepth : "Moderate",
           modelUsed: model,
         };
       }
-    } catch (err: any) {
-      lastError = err.message || "Failed model call";
+    } catch (err: unknown) {
+      lastError = err instanceof Error ? err.message : "Failed model call";
     }
   }
 
@@ -555,19 +569,24 @@ Include between 5 and 8 sequential, structured chapters covering fundamentals to
       const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
       if (rawText) {
         const parsed = robustJsonParse(rawText);
+        const rawLevel = typeof parsed.level === "string" ? parsed.level : "";
+        const level: "Beginner" | "Intermediate" | "Advanced" | "All Levels" =
+          rawLevel === "Beginner" || rawLevel === "Intermediate" || rawLevel === "Advanced" || rawLevel === "All Levels"
+            ? rawLevel
+            : "All Levels";
         return {
-          name: parsed.name || topic,
-          slug: (parsed.slug || topic)
+          name: typeof parsed.name === "string" ? parsed.name : topic,
+          slug: (typeof parsed.slug === "string" ? parsed.slug : topic)
             .toLowerCase()
             .trim()
             .replace(/[^\w\s-]/g, "")
             .replace(/[\s_-]+/g, "-"),
-          description: parsed.description || "",
-          level: ["Beginner", "Intermediate", "Advanced", "All Levels"].includes(parsed.level)
-            ? parsed.level
-            : "All Levels",
-          alignments: Array.isArray(parsed.alignments) ? parsed.alignments : ["Computer Science"],
-          suggestedChapters: Array.isArray(parsed.suggestedChapters) ? parsed.suggestedChapters : [],
+          description: typeof parsed.description === "string" ? parsed.description : "",
+          level,
+          alignments: Array.isArray(parsed.alignments) ? (parsed.alignments as string[]) : ["Computer Science"],
+          suggestedChapters: Array.isArray(parsed.suggestedChapters)
+            ? (parsed.suggestedChapters as AiCurriculumSubjectPlan["suggestedChapters"])
+            : [],
           modelUsed: model,
         };
       }

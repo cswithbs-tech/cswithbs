@@ -10,6 +10,7 @@ import {
   SENDER_NEWSLETTER,
   wrapInEmailTemplate,
 } from "@/lib/email";
+import { escapeRegex } from "@/lib/security";
 
 export async function POST(
   req: Request,
@@ -77,7 +78,7 @@ export async function POST(
 
       // Check if user exists in database to personalize their name
       const matchedUser = await User.findOne({
-        email: { $regex: `^${individualEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' },
+        email: { $regex: `^${escapeRegex(individualEmail)}$`, $options: 'i' },
       }).select("name").lean();
       const recipientName = (matchedUser as any)?.name || "";
 

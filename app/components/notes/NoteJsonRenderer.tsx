@@ -13,6 +13,7 @@ import "highlight.js/styles/atom-one-dark.css";
 import * as katex from "katex";
 import "katex/dist/katex.min.css";
 import * as mermaid from "mermaid";
+import { getEditorTextColorStyle } from "@/lib/theme-colors";
 
 /* --------------------------------------------------------------------------------
  * TYPES
@@ -97,7 +98,12 @@ const renderTextWithMarks = (node: JSONContent) => {
         case "textStyle":
           if (mark.attrs?.color) {
             element = (
-              <span style={{ color: mark.attrs.color }}>{element}</span>
+              <span
+                className="editor-text-color"
+                style={getEditorTextColorStyle(mark.attrs.color)}
+              >
+                {element}
+              </span>
             );
           }
           break;

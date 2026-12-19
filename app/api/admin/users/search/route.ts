@@ -3,6 +3,7 @@ import dbConnect from '@/lib/db';
 import User from '@/models/User';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
+import { escapeRegex } from '@/lib/security';
 
 export async function GET(req: Request) {
   try {
@@ -23,9 +24,10 @@ export async function GET(req: Request) {
     // Build query
     const query: any = {};
     if (q) {
+      const safeQ = escapeRegex(q.slice(0, 100));
       query.$or = [
-        { name: { $regex: q, $options: 'i' } },
-        { email: { $regex: q, $options: 'i' } }
+        { name: { $regex: safeQ, $options: 'i' } },
+        { email: { $regex: safeQ, $options: 'i' } }
       ];
     }
     

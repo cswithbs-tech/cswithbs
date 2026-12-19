@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from 'next/cache';
 import dbConnect from "@/lib/db";
 import Chapter from "@/models/Chapter";
 import Subject from "@/models/Subject";
@@ -73,6 +74,11 @@ export async function POST(request: Request) {
     const populatedChapter = await Chapter.findById(newChapter._id)
       .populate({ path: "subject", model: Subject, select: "name slug" })
       .lean();
+
+    revalidatePath('/courses');
+    if ((populatedChapter as any)?.subject?.slug) {
+      revalidatePath(`/courses/${(populatedChapter as any).subject.slug}`, 'layout');
+    }
 
     return NextResponse.json(populatedChapter, { status: 201 });
   } catch (error: any) {

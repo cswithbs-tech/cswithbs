@@ -4,10 +4,12 @@ import { Bookmark, Share2, Loader2 } from "lucide-react";
 import { useToast } from "@/app/context/ToastContext";
 import { useState } from "react";
 
-export function LessonActions({ noteId, initialBookmarked }: { noteId: string, initialBookmarked: boolean }) {
+export function LessonActions({ noteId, initialBookmarked }: { noteId: string; initialBookmarked: boolean }) {
   const { showToast } = useToast();
-  const [isBookmarked, setIsBookmarked] = useState(initialBookmarked);
+  const [overrideBookmarked, setOverrideBookmarked] = useState<boolean | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  const isBookmarked = overrideBookmarked ?? initialBookmarked;
 
   const handleSave = async () => {
     try {
@@ -26,9 +28,9 @@ export function LessonActions({ noteId, initialBookmarked }: { noteId: string, i
       }
 
       const data = await res.json();
-      setIsBookmarked(data.isBookmarked);
+      setOverrideBookmarked(Boolean(data.isBookmarked));
       showToast(data.message, "success");
-    } catch (error) {
+    } catch {
       showToast("Something went wrong.", "error");
     } finally {
       setIsSaving(false);
@@ -53,13 +55,13 @@ export function LessonActions({ noteId, initialBookmarked }: { noteId: string, i
 
   return (
     <div className="flex items-center gap-3 ml-auto">
-      <button 
-        onClick={handleSave} 
+      <button
+        onClick={handleSave}
         disabled={isSaving}
         className={`flex items-center gap-1.5 text-xs font-medium transition-colors px-3 py-1.5 rounded-lg border ${
-          isBookmarked 
-            ? "text-accent border-accent/20 bg-accent/10 hover:bg-accent/20" 
-            : "text-zinc-500 border-transparent hover:border-white/10 hover:bg-white/5 hover:text-white"
+          isBookmarked
+            ? "text-accent border-accent/20 bg-accent/10 hover:bg-accent/20"
+            : "text-zinc-500 light:text-muted border-transparent hover:border-white/10 light:hover:border-border hover:bg-white/5 light:hover:bg-surface-elevated hover:text-white light:hover:text-foreground"
         }`}
       >
         {isSaving ? (
@@ -69,9 +71,9 @@ export function LessonActions({ noteId, initialBookmarked }: { noteId: string, i
         )}
         {isBookmarked ? "Saved" : "Save"}
       </button>
-      <button 
-        onClick={handleShare} 
-        className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-white transition-colors px-3 py-1.5 rounded-lg border border-transparent hover:border-white/10 hover:bg-white/5"
+      <button
+        onClick={handleShare}
+        className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 light:text-muted hover:text-white light:hover:text-foreground transition-colors px-3 py-1.5 rounded-lg border border-transparent hover:border-white/10 light:hover:border-border hover:bg-white/5 light:hover:bg-surface-elevated"
       >
         <Share2 className="w-3.5 h-3.5" />
         Share

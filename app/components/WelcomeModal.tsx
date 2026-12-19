@@ -100,7 +100,7 @@ export function WelcomeModal() {
             initial="hidden"
             animate="visible"
             exit="exit"
-            className={`relative w-full ${isImageOnly ? 'max-w-3xl' : 'max-w-[950px]'} bg-gradient-to-br from-[#17132a] via-[#100e1c] to-[#0e0c16] border border-white/[0.08] rounded-[2rem] overflow-hidden shadow-[0_30px_80px_rgba(0,0,0,0.7)] flex flex-col ${!isImageOnly && 'md:flex-row'} max-h-[90vh]`}
+            className={`relative w-full ${isImageOnly ? 'max-w-3xl' : 'max-w-[950px]'} bg-gradient-to-br from-[#17132a] via-[#100e1c] to-[#0e0c16] light:from-[#FFFDF9] light:via-[#FAF7F2] light:to-[#F3EDE3] border border-white/[0.08] light:border-border rounded-[2rem] overflow-hidden shadow-[0_30px_80px_rgba(0,0,0,0.7)] light:shadow-[0_30px_80px_rgba(24,22,19,0.22)] flex flex-col ${!isImageOnly && 'md:flex-row'} max-h-[90vh]`}
           >
             {/* Ambient Background Glow — layered for depth */}
             <div className="absolute -inset-24 bg-accent/10 opacity-100 blur-3xl transition-opacity duration-700 pointer-events-none" />
@@ -110,13 +110,13 @@ export function WelcomeModal() {
             {/* Close Button */}
             <button
               onClick={handleClose}
-              className="absolute top-4 right-4 z-[50] p-2 bg-black/50 hover:bg-black/80 backdrop-blur-md rounded-full text-zinc-400 hover:text-white transition-all border border-white/10"
+              className="absolute top-4 right-4 z-[50] p-2 bg-black/50 light:bg-white/80 hover:bg-black/80 light:hover:bg-white backdrop-blur-md rounded-full text-zinc-400 light:text-muted hover:text-white light:hover:text-foreground transition-all border border-white/10 light:border-border"
             >
               <X className="w-5 h-5" />
             </button>
 
             {/* Image Section */}
-            <div className={`relative shrink-0 overflow-hidden bg-black ${
+            <div className={`relative shrink-0 overflow-hidden bg-black light:bg-surface-elevated ${
               isImageOnly 
                 ? 'w-full aspect-[4/3] sm:aspect-[16/9]' 
                 : 'w-full aspect-[4/3] md:aspect-auto md:w-[45%]'
@@ -132,13 +132,13 @@ export function WelcomeModal() {
                </div>
                {/* Mobile Gradient Overlay */}
                {!isImageOnly && (
-                   <div className="md:hidden absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#100e1c] via-[#100e1c]/80 to-transparent pointer-events-none z-10" />
+                   <div className="md:hidden absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#100e1c] via-[#100e1c]/80 light:from-[#FAF7F2] light:via-[#FAF7F2]/80 to-transparent pointer-events-none z-10" />
                )}
             </div>
 
             {/* Content Section */}
             {!isImageOnly && (
-              <div className="p-6 md:p-12 w-full md:w-[55%] flex flex-col justify-center items-start text-left overflow-y-auto z-20 bg-gradient-to-br from-[#17132a] via-[#100e1c] to-[#0e0c16] relative -mt-6 md:mt-0 rounded-t-[2rem] md:rounded-t-none">
+              <div className="p-6 md:p-12 w-full md:w-[55%] flex flex-col justify-center items-start text-left overflow-y-auto z-20 bg-gradient-to-br from-[#17132a] via-[#100e1c] to-[#0e0c16] light:from-[#FFFDF9] light:via-[#FAF7F2] light:to-[#F3EDE3] relative -mt-6 md:mt-0 rounded-t-[2rem] md:rounded-t-none">
                 {/* Layered light flairs for editorial depth */}
                 <div className="absolute top-0 right-0 w-72 h-72 bg-accent/12 rounded-full blur-[90px] pointer-events-none" />
                 <div className="absolute bottom-0 left-0 w-56 h-56 bg-purple-700/10 rounded-full blur-[80px] pointer-events-none" />
@@ -171,13 +171,13 @@ export function WelcomeModal() {
                   </div>
 
                   <h2 className="text-[1.35rem] md:text-[2rem] font-black font-display uppercase tracking-tight leading-[1.1] md:leading-[1.08]">
-                    <span className="bg-clip-text text-transparent bg-gradient-to-r from-white via-white to-zinc-300">
+                    <span className="bg-clip-text text-transparent bg-gradient-to-r from-white via-white to-zinc-300 light:from-[#181613] light:via-[#181613] light:to-[#4A433B]">
                       {poster.title.split(" ").slice(0, -1).join(" ") || poster.title}
                     </span>
                     {poster.title.split(" ").length > 1 && (
                       <>
                         {" "}
-                        <span className="bg-clip-text text-transparent bg-gradient-to-r from-accent to-white/80 [filter:drop-shadow(0_0_20px_rgba(var(--color-accent),0.5))]">
+                        <span className="bg-clip-text text-transparent bg-gradient-to-r from-accent to-white/80 light:to-accent-hover [filter:drop-shadow(0_0_20px_rgba(var(--color-accent),0.5))] light:[filter:none]">
                           {poster.title.split(" ").slice(-1)[0]}
                         </span>
                       </>
@@ -189,7 +189,7 @@ export function WelcomeModal() {
                   <motion.div variants={itemVariants} className="w-full mt-4">
                     <div className="pl-4 border-l-2 border-accent/40 relative">
                       <div className="absolute -left-px top-0 bottom-0 w-px bg-accent/20 blur-[3px]" />
-                      <p className="text-[0.85rem] md:text-[0.95rem] text-zinc-300 md:text-zinc-200 leading-[1.6] md:leading-[1.8] tracking-wide font-normal">
+                      <p className="text-[0.85rem] md:text-[0.95rem] text-zinc-300 md:text-zinc-200 light:text-[#37332E] leading-[1.6] md:leading-[1.8] tracking-wide font-normal">
                         {poster.description}
                       </p>
                     </div>
@@ -201,7 +201,7 @@ export function WelcomeModal() {
                     <Link
                       href={poster.link}
                       onClick={handleActionClick}
-                      className="group relative w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-white text-black font-bold py-3 px-6 md:py-3.5 md:px-8 rounded-full transition-all duration-500 hover:scale-[1.03] hover:shadow-[0_0_40px_rgba(255,255,255,0.28),0_0_80px_rgba(var(--color-accent),0.15)] overflow-hidden"
+                      className="group relative w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-white text-black light:bg-accent light:text-accent-foreground light:hover:bg-accent-hover font-bold py-3 px-6 md:py-3.5 md:px-8 rounded-full transition-all duration-500 hover:scale-[1.03] hover:shadow-[0_0_40px_rgba(255,255,255,0.28),0_0_80px_rgba(var(--color-accent),0.15)] light:hover:shadow-lg overflow-hidden"
                     >
                       <span className="absolute inset-0 w-full h-full bg-gradient-to-r from-transparent via-white/25 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-700" />
                       <span className="relative z-10 text-sm uppercase tracking-widest">{poster.linkText || "Learn More"}</span>

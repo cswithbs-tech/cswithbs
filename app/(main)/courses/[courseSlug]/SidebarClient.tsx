@@ -11,23 +11,47 @@ import {
   LayoutList,
 } from "lucide-react";
 import { useState, useEffect } from "react";
+import { useSession } from "next-auth/react";
 import { AnimatePresence, motion } from "framer-motion";
 
 export function SidebarClient({
   courseSlug,
   subject,
   chapters,
-  hasSession,
-  isLockedForUser,
+  hasSession: hasSessionProp,
+  isLockedForUser: isLockedProp,
 }: {
   courseSlug: string;
   subject: any;
   chapters: any[];
-  hasSession: boolean;
+  hasSession?: boolean;
   isLockedForUser?: boolean;
 }) {
+  const { data: session, status } = useSession();
   const pathname = usePathname();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  // Derive session and lock state client-side so CourseLayout remains ISR-cacheable
+  const hasSession =
+    hasSessionProp !== undefined ? hasSessionProp : Boolean(session?.user);
+
+  const isAdvanced =
+    subject?.tags?.some(
+      (tag: string) =>
+        tag.toLowerCase().includes("advanced") ||
+        tag.toLowerCase().includes("intermediate")
+    ) ||
+    (subject?.level &&
+      (subject.level.toLowerCase().includes("advanced") ||
+        subject.level.toLowerCase().includes("intermediate"))) ||
+    subject?.isRestricted === true;
+
+  const isLockedForUser =
+    isLockedProp !== undefined
+      ? isLockedProp
+      : !session?.user
+      ? status !== "loading" && Boolean(isAdvanced)
+      : Boolean((session.user as any).isCourseRestricted);
 
   // Find which chapter the current lesson belongs to, default expand it
   const activeChapterIndex = chapters.findIndex((ch) =>
@@ -50,10 +74,10 @@ export function SidebarClient({
   const SidebarContent = () => (
     <div className="flex flex-col h-full">
       {/* Header */}
-      <div className="p-5 border-b border-white/10 shrink-0">
+      <div className="p-5 border-b border-white/10 light:border-border shrink-0">
         <Link
           href="/courses"
-          className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-zinc-500 hover:text-accent transition-colors mb-4"
+          className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-zinc-500 light:text-muted hover:text-accent transition-colors mb-4"
         >
           <ChevronRight className="w-3.5 h-3.5 rotate-180" />
           All Subjects
@@ -63,10 +87,10 @@ export function SidebarClient({
             <BookOpen className="w-4 h-4 text-accent" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-white font-display leading-tight">
+            <h2 className="text-base font-bold text-white light:text-foreground font-display leading-tight">
               {subject?.name}
             </h2>
-            <p className="text-xs text-zinc-600 font-mono mt-0.5">
+            <p className="text-xs text-zinc-600 light:text-muted font-mono mt-0.5">
               {chapters.length} chapters · {totalNotes} notes
             </p>
           </div>
@@ -94,7 +118,7 @@ export function SidebarClient({
                   className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all duration-200 group ${
                     hasActiveNote
                       ? "bg-accent/10 text-accent"
-                      : "text-zinc-400 hover:bg-white/5 hover:text-white"
+                      : "text-zinc-400 light:text-[#4A433B] hover:bg-white/5 light:hover:bg-background hover:text-white light:hover:text-foreground"
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
@@ -123,7 +147,7 @@ export function SidebarClient({
                   style={{ maxHeight: isOpen ? `${(chapter.notes?.length || 0) * 52}px` : "0px" }}
                 >
                   {chapter.notes && chapter.notes.length > 0 ? (
-                    <ul className="mt-1 ml-3 pl-3 border-l border-white/10 space-y-0.5 pb-2">
+                    <ul className="mt-1 ml-3 pl-3 border-l border-white/10 light:border-border space-y-0.5 pb-2">
                       {chapter.notes.map((note: any, nIdx: number) => {
                         const isActive = pathname.includes(
                           `/courses/${courseSlug}/${note.slug}`
@@ -136,12 +160,12 @@ export function SidebarClient({
                               className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-all duration-150 ${
                                 isActive
                                   ? "bg-accent/10 text-accent font-medium border border-accent/20"
-                                  : "text-zinc-400 hover:bg-white/5 hover:text-white"
+                                  : "text-zinc-400 light:text-muted hover:bg-white/5 light:hover:bg-background hover:text-white light:hover:text-foreground"
                               }`}
                             >
                               <FileText
                                 className={`w-3.5 h-3.5 shrink-0 ${
-                                  isActive ? "text-accent" : "text-zinc-600"
+                                  isActive ? "text-accent" : "text-zinc-600 light:text-muted/70"
                                 }`}
                               />
                               <span className="truncate leading-tight">{note.title}</span>
@@ -154,7 +178,7 @@ export function SidebarClient({
                       })}
                     </ul>
                   ) : (
-                    <p className="text-xs text-zinc-700 px-6 py-2 italic">
+                    <p className="text-xs text-zinc-700 light:text-muted px-6 py-2 italic">
                       No notes yet.
                     </p>
                   )}
@@ -175,16 +199,16 @@ export function SidebarClient({
   return (
     <>
       {/* ── Mobile top bar ─────────────────────────────────────── */}
-      <div className="md:hidden sticky top-20 z-30 flex items-center justify-between px-4 py-3 border-b border-white/10 bg-black/80 backdrop-blur-xl">
+      <div className="md:hidden sticky top-20 z-30 flex items-center justify-between px-4 py-3 border-b border-white/10 light:border-border bg-black/80 light:bg-surface-elevated/95 backdrop-blur-xl">
         <div className="flex items-center gap-2">
           <BookOpen className="w-4 h-4 text-accent" />
-          <span className="font-bold text-white text-sm truncate max-w-[200px]">
+          <span className="font-bold text-white light:text-foreground text-sm truncate max-w-[200px]">
             {subject?.name}
           </span>
         </div>
         <button
           onClick={() => setIsMobileMenuOpen(true)}
-          className="text-xs font-bold bg-white/10 border border-white/10 px-4 py-1.5 rounded-full text-white hover:bg-white/20 transition-all active:scale-95"
+          className="text-xs font-bold bg-white/10 light:bg-card border border-white/10 light:border-border px-4 py-1.5 rounded-full text-white light:text-foreground hover:bg-white/20 light:hover:bg-background transition-all active:scale-95"
         >
           Contents
         </button>
@@ -209,16 +233,16 @@ export function SidebarClient({
               animate={{ y: 0 }}
               exit={{ y: "100%" }}
               transition={{ type: "spring", damping: 25, stiffness: 200 }}
-              className="relative w-full h-[85vh] bg-[#0d0d0d] rounded-t-3xl border-t border-white/10 shadow-2xl flex flex-col overflow-hidden"
+              className="relative w-full h-[85vh] bg-[#0d0d0d] light:bg-background rounded-t-3xl border-t border-white/10 light:border-border shadow-2xl flex flex-col overflow-hidden"
             >
               {/* Drag Handle & Header */}
-              <div className="flex flex-col items-center pt-3 pb-2 border-b border-white/10 shrink-0 bg-black/40">
-                <div className="w-12 h-1.5 bg-white/20 rounded-full mb-3" />
+              <div className="flex flex-col items-center pt-3 pb-2 border-b border-white/10 light:border-border shrink-0 bg-black/40 light:bg-surface-elevated">
+                <div className="w-12 h-1.5 bg-white/20 light:bg-border rounded-full mb-3" />
                 <div className="w-full flex justify-between items-center px-5">
-                  <span className="font-bold text-white">Table of Contents</span>
+                  <span className="font-bold text-white light:text-foreground">Table of Contents</span>
                   <button 
                     onClick={() => setIsMobileMenuOpen(false)} 
-                    className="text-xs font-bold text-zinc-400 bg-white/5 px-3 py-1.5 rounded-full hover:text-white transition-colors"
+                    className="text-xs font-bold text-zinc-400 light:text-muted bg-white/5 light:bg-card px-3 py-1.5 rounded-full hover:text-white light:hover:text-foreground border border-transparent light:border-border transition-colors"
                   >
                     Close
                   </button>
@@ -235,7 +259,7 @@ export function SidebarClient({
       </AnimatePresence>
 
       {/* ── Desktop sidebar ─────────────────────────────────────── */}
-      <aside className="hidden md:flex flex-col w-72 xl:w-80 shrink-0 border-r border-white/10 bg-[#0a0a0a] h-[calc(100vh-80px)] sticky top-20">
+      <aside className="hidden md:flex flex-col w-72 xl:w-80 shrink-0 border-r border-white/10 light:border-border bg-[#0a0a0a] light:bg-surface-elevated/60 h-[calc(100vh-80px)] sticky top-20">
         <SidebarContent />
       </aside>
     </>

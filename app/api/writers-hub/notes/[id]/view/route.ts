@@ -1,12 +1,19 @@
 import { NextResponse } from "next/server";
 import dbConnect from "@/lib/db";
 import Note from "@/models/Note";
+import { checkRateLimit, getClientIp } from "@/lib/security";
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const ip = getClientIp(request);
+    const rl = checkRateLimit(`note-view:${ip}`, 30, 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+    }
+
     const { id } = await params;
     await dbConnect();
     

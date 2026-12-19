@@ -32,14 +32,14 @@ export default function ToolkitActions({ title, author, event, image }: { title:
           Share on LinkedIn
         </button>
         
-        <button onClick={handleCopyCitation} className="flex-1 flex items-center justify-center gap-3 py-4 px-6 rounded-xl border border-white/10 hover:bg-white/5 text-white font-bold text-sm transition-all shadow-lg">
-          {copied ? <span className="text-emerald-400">Citation Copied!</span> : <><Quote size={18} /> Copy Citation</>}
+        <button onClick={handleCopyCitation} className="flex-1 flex items-center justify-center gap-3 py-4 px-6 rounded-xl border border-white/10 light:border-border hover:bg-white/5 light:hover:bg-surface-elevated text-white light:text-foreground font-bold text-sm transition-all shadow-lg light:shadow-sm">
+          {copied ? <span className="text-emerald-400 light:text-emerald-600">Citation Copied!</span> : <><Quote size={18} /> Copy Citation</>}
         </button>
       </div>
       
       {image && (
         <div className="pt-4 mt-2">
-          <a href={image} download target="_blank" rel="noopener noreferrer" className="w-full flex items-center justify-center gap-3 py-4 px-6 rounded-xl bg-white text-black hover:bg-zinc-200 font-bold text-sm transition-all shadow-lg">
+          <a href={image} download target="_blank" rel="noopener noreferrer" className="w-full flex items-center justify-center gap-3 py-4 px-6 rounded-xl bg-white text-black light:bg-accent light:text-accent-foreground hover:bg-zinc-200 light:hover:bg-accent-hover font-bold text-sm transition-all shadow-lg">
             <Download size={18} />
             Download Original Artifact
           </a>

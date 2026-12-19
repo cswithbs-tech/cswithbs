@@ -15,8 +15,8 @@ const SLIDES = [
       "Master data organization, storage, and retrieval with modern database systems.",
     cta: "Start Learning",
     href: "/courses/database-management-systems", 
-    image: "/images/courses/carousel_1.png", 
-    mobileImage: "/images/courses/DBMS_Mobile.png",
+    image: "/images/courses/carousel_1.webp",
+    mobileImage: "/images/courses/DBMS_Mobile.webp",
     hideText: false,
     desktopHideText: true,
     
@@ -43,8 +43,8 @@ const SLIDES = [
     // Link to the course page
     href: "/courses/c-programming",
     // NOTE: If hideText is false, the HTML text (title, subtitle, features) will be rendered over the left side of the image.
-    image: "/images/courses/carousel_4.png",
-    mobileImage: "/images/courses/c-mobile.png",
+    image: "/images/courses/carousel_4.webp",
+    mobileImage: "/images/courses/c-mobile.webp",
     hideText: false,
     
     // NOTE: You can add features here to display below the subtitle. Remove or leave empty if not needed.
@@ -70,8 +70,8 @@ const SLIDES = [
       "From linear regression to deep learning — the complete journey with Professor Sasmal.",
     cta: "Dive In",
     href: "/courses/machine-learning",
-    image: "/images/courses/Carousel_5.png",
-    mobileImage: "/images/courses/AI-ML-mobile.png",
+    image: "/images/courses/Carousel_5.webp",
+    mobileImage: "/images/courses/AI-ML-mobile.webp",
     hideText: false,
 
     features: [
@@ -117,7 +117,7 @@ export function CarouselClient() {
   const slide = SLIDES[current];
 
   return (
-    <div className="relative w-full overflow-hidden rounded-3xl border border-white/10 bg-[#0a0a0a] min-h-[550px] md:min-h-[550px] shadow-2xl shadow-black/50 group">
+    <div className="relative w-full overflow-hidden rounded-3xl border border-white/10 light:border-border bg-[#0a0a0a] min-h-[550px] md:min-h-[550px] shadow-2xl shadow-black/50 light:shadow-xl light:shadow-black/15 group">
       {/* Background layer: Either Image or Gradient */}
       <div className="absolute inset-0 transition-opacity duration-1000 ease-in-out">
         {slide.image ? (

@@ -7,10 +7,10 @@ export const metadata = {
 
 export default function TermsPage() {
   return (
-    <div className="py-20 md:py-32 bg-black min-h-screen">
-      <Container className="max-w-4xl mx-auto text-zinc-300 prose prose-invert prose-lg prose-headings:font-display prose-headings:font-bold prose-a:text-accent">
-        <h1 className="text-4xl md:text-5xl font-black text-white mb-6">Terms of Use</h1>
-        <p className="text-sm text-zinc-500 mb-10">Last Updated: {new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</p>
+    <div className="py-20 md:py-32 bg-black light:bg-background min-h-screen transition-colors">
+      <Container className="max-w-4xl mx-auto text-zinc-300 light:text-[#2A2622] prose prose-invert light:prose-neutral prose-lg prose-headings:font-display prose-headings:font-bold prose-a:text-accent">
+        <h1 className="text-4xl md:text-5xl font-black text-white light:text-foreground mb-6">Terms of Use</h1>
+        <p className="text-sm text-zinc-500 light:text-muted mb-10">Last Updated: {new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</p>
 
         <p>
           Welcome to <strong>CSwithBS</strong>. These Terms of Use ("Terms") govern your access to and use of the CSwithBS website at <strong>https://www.cswithbs.com</strong>, including any content, functionality, courses, research materials, and services offered on or through the website.

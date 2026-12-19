@@ -1,6 +1,5 @@
 import { headers } from "next/headers";
-import Setting from "@/models/Setting";
-import dbConnect from "@/lib/db";
+import { getSiteSettings } from "@/lib/settings";
 import MaintenancePage from "@/app/maintenance/page";
 import AnnouncementBar from "./AnnouncementBar";
 import { getServerSession } from "next-auth/next";
@@ -11,35 +10,10 @@ export default async function MaintenanceGate({
 }: {
   children: React.ReactNode;
 }) {
-  await dbConnect();
-
-  // Fetch Site Settings
-  let isMaintenance = false;
-  let showAnnouncement = false;
-  let announcementMessage = "";
-
-  try {
-    const settings = await Setting.find({
-      key: {
-        $in: [
-          "maintenance_mode",
-          "announcement_active",
-          "announcement_message",
-        ],
-      },
-    });
-
-    const config = settings.reduce((acc: any, curr: any) => {
-      acc[curr.key] = curr.value;
-      return acc;
-    }, {});
-
-    isMaintenance = !!config.maintenance_mode;
-    showAnnouncement = !!config.announcement_active;
-    announcementMessage = config.announcement_message || "";
-  } catch (e) {
-    console.error("Failed to check site settings", e);
-  }
+  const config = await getSiteSettings();
+  const isMaintenance = Boolean(config.maintenance_mode);
+  const showAnnouncement = Boolean(config.announcement_active);
+  const announcementMessage = (config.announcement_message as string) || "";
 
   // If maintenance mode is NOT active (normal state), return immediately.
   // This avoids calling dynamic headers() or getServerSession(), unlocking Vercel Edge caching.

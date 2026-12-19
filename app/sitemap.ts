@@ -28,7 +28,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
 
   // Fetch Courses (Subjects)
-  const subjects = await Subject.find({ status: { $ne: "draft" } }).select('slug updatedAt').lean();
+  const subjects = await Subject.find({ status: { $ne: "draft" } }).select('_id slug updatedAt').lean();
+  const activeSubjectIds = subjects.map((s: any) => s._id);
 
   const courseEntries: MetadataRoute.Sitemap = subjects.map((subject: any) => ({
     url: `${BASE_URL}/courses/${subject.slug}`,
@@ -37,8 +38,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.9,
   }));
 
-  // Fetch Lessons (Notes)
+  // Fetch Lessons (Notes) belonging to non-draft Subjects
   const notes = await Note.find({
+    subject: { $in: activeSubjectIds },
     $or: [
       { status: 'published' },
       { status: 'scheduled', scheduledPublishDate: { $lte: new Date() } }

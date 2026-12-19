@@ -7,10 +7,10 @@ export const metadata = {
 
 export default function CookiePolicyPage() {
   return (
-    <div className="py-20 md:py-32 bg-black min-h-screen">
-      <Container className="max-w-4xl mx-auto text-zinc-300 prose prose-invert prose-lg prose-headings:font-display prose-headings:font-bold prose-a:text-accent">
-        <h1 className="text-4xl md:text-5xl font-black text-white mb-6">Cookie Policy</h1>
-        <p className="text-sm text-zinc-500 mb-10">Last Updated: {new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</p>
+    <div className="py-20 md:py-32 bg-black light:bg-background min-h-screen transition-colors">
+      <Container className="max-w-4xl mx-auto text-zinc-300 light:text-[#2A2622] prose prose-invert light:prose-neutral prose-lg prose-headings:font-display prose-headings:font-bold prose-a:text-accent">
+        <h1 className="text-4xl md:text-5xl font-black text-white light:text-foreground mb-6">Cookie Policy</h1>
+        <p className="text-sm text-zinc-500 light:text-muted mb-10">Last Updated: {new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</p>
 
         <p>
           This Cookie Policy explains how <strong>CSwithBS</strong> ("we", "us", and "our") uses cookies and similar technologies to recognize you when you visit our website at <strong>https://www.cswithbs.com</strong> ("Website"). It explains what these technologies are and why we use them, as well as your rights to control our use of them.

@@ -8,7 +8,7 @@ export const metadata = {
   description: "Showcasing collaborative research work from our talented students.",
 };
 
-export const revalidate = 60; // revalidate every minute
+export const revalidate = 3600; // Edge-cache for 1 hour (revalidated on edits)
 
 export default async function CollaborationsGalleryPage() {
   await dbConnect();
@@ -27,6 +27,9 @@ export default async function CollaborationsGalleryPage() {
   const serializedData = data.map((item: any) => ({
     ...item,
     _id: item._id.toString(),
+    coAuthors: Array.isArray(item.coAuthors)
+      ? item.coAuthors.map((id: any) => id?.toString?.() ?? String(id))
+      : [],
     student: item.student ? {
       _id: item.student._id.toString(),
       name: item.student.name,

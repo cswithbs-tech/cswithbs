@@ -9,7 +9,7 @@ import dbConnect from "@/lib/db";
 import Collaboration from "@/models/Collaboration";
 import { ShowcaseCard } from "@/app/components/ui/ShowcaseCard";
 
-export const revalidate = 60;
+export const revalidate = 3600;
 
 const PUBLICATIONS = [
   {
@@ -99,7 +99,7 @@ export default async function ResearchPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0d0d0d] pt-32 pb-24">
+    <div className="min-h-screen bg-[#0d0d0d] light:bg-background pt-32 pb-24 transition-colors">
       {/* ── Ambient background orbs ─────────────────────────────────── */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden -z-10">
         <div className="absolute top-1/4 left-1/4 w-[600px] h-[600px] bg-[#E2C6B9]/5 rounded-full blur-[120px]" />
@@ -122,13 +122,13 @@ export default async function ResearchPage() {
         {/* Publications */}
         <section id="publications" className="max-w-5xl mx-auto scroll-mt-32">
           <div className="flex items-baseline justify-between gap-4 mb-10">
-            <h2 className="text-3xl md:text-4xl font-black text-white font-display">
+            <h2 className="text-3xl md:text-4xl font-black text-white light:text-foreground font-display">
               Selected Publications
             </h2>
-            <div className="flex-1 h-px bg-white/5 mx-4 hidden md:block" />
+            <div className="flex-1 h-px bg-white/5 light:bg-border mx-4 hidden md:block" />
             <ExternalLinkButton
               href="https://scholar.google.com/citations?user=qE2uisoAAAAJ&hl=en"
-              className="text-sm font-bold text-accent hover:text-white transition-colors"
+              className="text-sm font-bold text-accent hover:text-white light:hover:text-accent-hover transition-colors"
             >
               View All on Scholar
             </ExternalLinkButton>
@@ -138,25 +138,25 @@ export default async function ResearchPage() {
             {PUBLICATIONS.map((pub) => (
               <div
                 key={pub.id}
-                className="group relative py-8 border-b border-white/5 last:border-0 hover:bg-white/[0.02] transition-colors -mx-4 px-4 rounded-2xl"
+                className="group relative py-8 border-b border-white/5 light:border-border last:border-0 hover:bg-white/[0.02] light:hover:bg-card transition-colors -mx-4 px-4 rounded-2xl"
               >
                 <div className="flex flex-col md:flex-row gap-6 md:gap-10">
                   {/* Year Badge */}
-                  <div className="shrink-0 flex flex-col items-center justify-center w-16 h-16 rounded-2xl bg-white/5 border border-white/10 text-white font-black text-xl font-display group-hover:bg-[#E2C6B9]/10 group-hover:text-[#E2C6B9] group-hover:border-[#E2C6B9]/30 transition-all">
+                  <div className="shrink-0 flex flex-col items-center justify-center w-16 h-16 rounded-2xl bg-white/5 light:bg-card border border-white/10 light:border-border text-white light:text-foreground font-black text-xl font-display group-hover:bg-[#E2C6B9]/10 light:group-hover:bg-accent/10 group-hover:text-[#E2C6B9] light:group-hover:text-accent group-hover:border-[#E2C6B9]/30 light:group-hover:border-accent/30 transition-all">
                     {pub.year}
                   </div>
 
                   {/* Content */}
                   <div className="flex-1">
-                    <h3 className="text-xl md:text-2xl font-bold text-white mb-3 leading-snug font-display group-hover:text-accent transition-colors">
+                    <h3 className="text-xl md:text-2xl font-bold text-white light:text-foreground mb-3 leading-snug font-display group-hover:text-accent transition-colors">
                       {pub.title}
                     </h3>
-                    <p className="text-zinc-400 mb-2">
-                      <span className="font-bold text-zinc-300">
+                    <p className="text-zinc-400 light:text-muted mb-2">
+                      <span className="font-bold text-zinc-300 light:text-[#37332E]">
                         {pub.authors}
                       </span>
                     </p>
-                    <p className="text-zinc-500 text-sm font-mono italic mb-6">
+                    <p className="text-zinc-500 light:text-muted text-sm font-mono italic mb-6">
                       {pub.journal}
                     </p>
 
@@ -166,7 +166,7 @@ export default async function ResearchPage() {
                         {pub.tags.map((tag, i) => (
                           <span
                             key={i}
-                            className="px-3 py-1 bg-white/5 border border-white/10 rounded-full text-xs text-zinc-400"
+                            className="px-3 py-1 bg-white/5 light:bg-card border border-white/10 light:border-border rounded-full text-xs text-zinc-400 light:text-muted"
                           >
                             {tag}
                           </span>
@@ -179,7 +179,7 @@ export default async function ResearchPage() {
 
                         <ExternalLinkButton
                           href={pub.link}
-                          className="flex items-center gap-2 text-zinc-400 hover:text-white text-xs font-bold transition-colors"
+                          className="flex items-center gap-2 text-zinc-400 light:text-muted hover:text-white light:hover:text-foreground text-xs font-bold transition-colors"
                         >
                           <FileText className="w-3.5 h-3.5" />
                           View on Scholar
@@ -202,11 +202,11 @@ export default async function ResearchPage() {
                <h2 className="text-sm font-mono text-accent uppercase tracking-widest mb-3 flex items-center gap-2">
                  <Users size={14} /> Student Showcase
                </h2>
-               <h3 className="text-3xl md:text-4xl font-display font-black text-white">Collaborative Work</h3>
+               <h3 className="text-3xl md:text-4xl font-display font-black text-white light:text-foreground">Collaborative Work</h3>
             </div>
             <Link
               href="/research/collaborations"
-              className="group flex items-center text-sm font-bold text-zinc-400 hover:text-accent transition-colors"
+              className="group flex items-center text-sm font-bold text-zinc-400 light:text-muted hover:text-accent transition-colors"
             >
               [ View All Projects ]
             </Link>
