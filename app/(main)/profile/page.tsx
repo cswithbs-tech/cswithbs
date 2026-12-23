@@ -397,7 +397,27 @@ export default function ProfilePage() {
                                 <h3 className="font-bold text-white light:text-foreground">CSwithBS PRO</h3>
                             </div>
                             <p className="text-zinc-400 light:text-muted text-sm mb-6 flex-1">Unlock exclusive quizzes, comprehensive Q&A, and premium exam prep materials to boost your grades.</p>
-                            <Button variant="outline" onClick={() => showToast("CSwithBS PRO is coming soon!", "info")} className="w-full text-xs">Join Waitlist</Button>
+                            <Button
+                              variant="outline"
+                              onClick={async () => {
+                                try {
+                                  const res = await fetch("/api/payments/config");
+                                  if (res.ok) {
+                                    const cfg = await res.json();
+                                    if (cfg.paymentsEnabled) {
+                                      router.push("/pricing");
+                                      return;
+                                    }
+                                  }
+                                } catch {
+                                  // Fallback toast
+                                }
+                                showToast("CSwithBS PRO is coming soon!", "info");
+                              }}
+                              className="w-full text-xs"
+                            >
+                              Upgrade to PRO
+                            </Button>
                         </div>
 
                         <div className="border border-accent/20 bg-accent/5 hover:bg-accent/10 transition-colors rounded-lg p-6 flex flex-col h-full">

@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useToast } from "@/app/context/ToastContext";
 import {
   FileText,
   Download,
@@ -36,6 +38,24 @@ export function NoteResources({
 }: NoteResourcesProps) {
   const [downloadingUrl, setDownloadingUrl] = useState<string | null>(null);
   const [downloadSuccessUrl, setDownloadSuccessUrl] = useState<string | null>(null);
+  const router = useRouter();
+  const { showToast } = useToast();
+
+  const handlePremiumClick = async () => {
+    try {
+      const res = await fetch("/api/payments/config");
+      if (res.ok) {
+        const cfg = await res.json();
+        if (cfg.paymentsEnabled) {
+          router.push("/pricing");
+          return;
+        }
+      }
+    } catch {
+      // Fallback to alert
+    }
+    showToast("PRO is coming soon! Stay tuned.", "info");
+  };
 
   if (!resources || resources.length === 0) return null;
 
@@ -157,10 +177,14 @@ export function NoteResources({
                     <span>Login to Download</span>
                   </Link>
                 ) : isLockedByPremium ? (
-                  <div className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/10 text-amber-400 light:text-amber-700 border border-amber-500/20 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handlePremiumClick}
+                    className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 light:text-amber-700 border border-amber-500/20 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Premium Only</span>
-                  </div>
+                    <span>Upgrade to PRO</span>
+                  </button>
                 ) : (
                   <>
                     {/* Preview Button (Opens in new tab) */}

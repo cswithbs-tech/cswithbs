@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useToast } from "@/app/context/ToastContext";
 import { Download, Lock, FileText, Link as LinkIcon } from "lucide-react";
 
@@ -15,11 +16,24 @@ interface ResourceLinkProps {
 
 export const ResourceLink = ({ resource, accentColor }: ResourceLinkProps) => {
   const { showToast } = useToast();
+  const router = useRouter();
 
-  const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+  const handleClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (resource.isPremium) {
       e.preventDefault();
-      showToast("This is a Premium resource. Premium features are coming soon!", "error");
+      try {
+        const res = await fetch("/api/payments/config");
+        if (res.ok) {
+          const cfg = await res.json();
+          if (cfg.paymentsEnabled) {
+            router.push("/pricing");
+            return;
+          }
+        }
+      } catch {
+        // Fallback to coming-soon toast
+      }
+      showToast("This is a Premium resource. Premium features are coming soon!", "info");
     }
   };
 

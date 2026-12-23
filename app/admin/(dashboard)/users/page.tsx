@@ -105,6 +105,7 @@ async function getUsers(
       commentCount: commentCountMap[u._id.toString()] || 0,
     })),
     totalPages,
+    totalUsers,
   };
 }
 
@@ -140,7 +141,7 @@ export default async function UsersPage(props: {
     );
   }
 
-  const { users, totalPages } = await getUsers(page, limit, query, role, sortBy, order);
+  const { users, totalPages, totalUsers } = await getUsers(page, limit, query, role, sortBy, order);
 
   return (
     <div className="min-h-screen bg-[#09090b] text-zinc-100 p-8 font-sans selection:bg-accent/30">
@@ -189,7 +190,9 @@ export default async function UsersPage(props: {
             <UserFilter />
           </div>
           <div className="hidden lg:flex items-center gap-2 text-xs font-medium text-zinc-500 whitespace-nowrap">
-            <span>Showing {users.length} users</span>
+            <span>
+              Showing {users.length} of {totalUsers} {totalUsers === 1 ? "user" : "users"}
+            </span>
           </div>
         </div>
 

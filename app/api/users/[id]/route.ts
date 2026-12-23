@@ -133,25 +133,27 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       const body = await req.json();
       const { roles: newRoles, isPremium, isCourseRestricted } = body;
       
-      const updateData: any = {};
+      const updateOps: Record<string, Record<string, unknown>> = {};
+      const setData: Record<string, unknown> = {};
 
       if (newRoles !== undefined) {
         const validRoles = ['USER', 'ADMIN', 'WRITER', 'SUPER_ADMIN'];
         if (!Array.isArray(newRoles) || !newRoles.every(r => validRoles.includes(r.toUpperCase()))) {
             return NextResponse.json({ error: 'Invalid roles' }, { status: 400 });
         }
-        updateData.roles = newRoles;
+        setData.roles = newRoles.map((r: string) => r.toUpperCase());
       }
 
       if (isPremium !== undefined) {
-          updateData.isPremium = Boolean(isPremium);
+          setData.isPremium = Boolean(isPremium);
+          setData.premiumExpiryDate = null;
       }
 
       if (isCourseRestricted !== undefined) {
-          updateData.isCourseRestricted = Boolean(isCourseRestricted);
+          setData.isCourseRestricted = Boolean(isCourseRestricted);
       }
 
-      if (Object.keys(updateData).length === 0) {
+      if (Object.keys(setData).length === 0) {
           return NextResponse.json({ error: 'No update data provided' }, { status: 400 });
       }
 
@@ -160,6 +162,29 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       // Fetch target user to check their current rank
       const targetUser = await User.findById(id);
       if (!targetUser) return NextResponse.json({ error: 'User not found' }, { status: 404 });
+
+      // Keep roles.PREMIUM in sync with isPremium so revoking/granting access works everywhere
+      if (isPremium !== undefined) {
+        const baseRoles: string[] = Array.isArray(setData.roles)
+          ? [...(setData.roles as string[])]
+          : Array.isArray(targetUser.roles)
+            ? [...targetUser.roles]
+            : ['USER'];
+
+        const withoutPremium = baseRoles.filter((r) => r !== 'PREMIUM');
+        if (Boolean(isPremium)) {
+          setData.roles = Array.from(new Set([...withoutPremium, 'PREMIUM']));
+        } else {
+          setData.roles = withoutPremium.length > 0 ? withoutPremium : ['USER'];
+        }
+      } else if (newRoles !== undefined && targetUser.isPremium) {
+        const nextRoles = setData.roles as string[];
+        if (!nextRoles.includes('PREMIUM')) {
+          setData.roles = [...nextRoles, 'PREMIUM'];
+        }
+      }
+
+      updateOps.$set = setData;
 
       // LOGIC MATRIX:
       // Super Admin: Can do anything.
@@ -183,7 +208,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       // If admin tries to edit premium, we can allow it or restrict it based on rules,
       // currently allowing it since there are no explicit restrictions.
 
-      const updatedUser = await User.findByIdAndUpdate(id, updateData, { new: true });
+      const updatedUser = await User.findByIdAndUpdate(id, updateOps, { new: true });
 
       // Notify user if WRITER role was added
       if (

@@ -17,9 +17,12 @@ import {
   User,
   Activity,
   X,
+  CreditCard,
+  ArrowRight,
 } from "lucide-react";
 import { useToast } from "@/app/context/ToastContext";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import GlobalLoading from "@/app/loading";
 import { ConfirmDialog } from "@/app/components/ui/ConfirmDialog";
 
@@ -691,6 +694,27 @@ export default function SettingsPage() {
             <AuditTrail keys={["public_indexing", "ga_measurement_id"]} />
           </div>
         )}
+
+        {/* --- 5b. PRO & Payments Shortcut --- */}
+        <div className="p-5 rounded-2xl border border-amber-500/20 bg-zinc-900/40 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-400">
+              <CreditCard size={18} />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-white">CSwithBS PRO &amp; Payments</h3>
+              <p className="text-xs text-zinc-400">
+                Manage pricing, UPI/WhatsApp/Razorpay options, the payment toggle, and approval queue in one place.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/admin/payments?tab=settings"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-amber-500/10 text-amber-400 border border-amber-500/30 hover:bg-amber-500/20 transition-colors"
+          >
+            Open PRO Payments <ArrowRight size={14} />
+          </Link>
+        </div>
 
         {/* --- 6. Infrastructure --- */}
         {isSuperAdmin && (

@@ -20,6 +20,8 @@ import { FilteredCoursesGrid } from "./FilteredCoursesGrid";
 import { NewsletterForm } from "@/app/components/NewsletterForm";
 import { ProBanner } from "./ProBanner";
 import { getSubjectBadgeStyle } from "@/lib/theme-colors";
+import { getSiteSettings } from "@/lib/settings";
+import { parseProPaymentConfig } from "@/lib/pro-settings";
 
 export const revalidate = 3600;
 
@@ -105,8 +107,11 @@ const FAQS = [
 ];
 
 export default async function CoursesLandingPage() {
-  const { subjects, stats, recentNotes } =
-    await getCoursesPageData();
+  const [{ subjects, stats, recentNotes }, siteSettings] = await Promise.all([
+    getCoursesPageData(),
+    getSiteSettings(),
+  ]);
+  const proConfig = parseProPaymentConfig(siteSettings);
 
   return (
     <div className="min-h-screen bg-[#0d0d0d] light:bg-background transition-colors">
@@ -272,7 +277,11 @@ export default async function CoursesLandingPage() {
           </section>
         )}
 
-        <ProBanner />
+        <ProBanner
+          paymentsEnabled={proConfig.paymentsEnabled}
+          priceLabel={proConfig.priceLabel}
+          billingNote={proConfig.billingNote}
+        />
 
         {/* ── SECTION 8: FAQ ───────────────────────────────────────────── */}
         <section className="mb-28 max-w-3xl mx-auto">
