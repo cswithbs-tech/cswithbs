@@ -31,13 +31,13 @@ async function getLandingData() {
       Note.find(publishedFilter)
         .sort({ createdAt: -1 })
         .limit(4)
-        .select("title slug excerpt subject createdAt readTime image")
+        .select("title slug excerpt subject createdAt")
         .populate("subject", "name slug")
         .lean(),
-      Subject.find({ status: { $ne: "draft" } })
+      Subject.find({ status: "published" })
         .sort({ name: 1 })
         .limit(4)
-        .select("name slug description coverImage color level")
+        .select("name slug description icon")
         .lean(),
       Post.find(publishedFilter)
         .sort({ featured: -1, createdAt: -1 })
@@ -48,7 +48,7 @@ async function getLandingData() {
       Collaboration.find({ status: "published", isFeatured: true })
         .sort({ createdAt: -1 })
         .limit(4)
-        .select("title slug summary coverImage student createdAt tags")
+        .select("title slug abstract type image event student createdAt")
         .populate("student", "name")
         .lean(),
     ]);
@@ -59,7 +59,7 @@ async function getLandingData() {
       collaborations = await Collaboration.find({ status: "published" })
         .sort({ createdAt: -1 })
         .limit(4)
-        .select("title slug summary coverImage student createdAt tags")
+        .select("title slug abstract type image event student createdAt")
         .populate("student", "name")
         .lean();
     }

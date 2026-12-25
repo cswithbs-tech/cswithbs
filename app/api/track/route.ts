@@ -28,12 +28,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, ignored: true, reason: 'bot' });
     }
 
-    const body = await request.json();
-    const { path, referrer, visitorId } = body;
+    const body = await request.json().catch(() => ({}));
+    const rawPath = body?.path;
+    const rawReferrer = body?.referrer;
+    const rawVisitorId = body?.visitorId;
 
-    if (!path || typeof path !== 'string') {
+    if (!rawPath || typeof rawPath !== 'string') {
       return NextResponse.json({ error: 'Invalid path' }, { status: 400 });
     }
+    const path = rawPath.slice(0, 500);
+    const referrer = typeof rawReferrer === 'string' ? rawReferrer.slice(0, 500) : '';
+    const visitorId =
+      typeof rawVisitorId === 'string' && /^[A-Za-z0-9_-]{6,100}$/.test(rawVisitorId)
+        ? rawVisitorId
+        : '';
 
     // 1. Validate Input & Backwards Compatibility
     const effectiveVisitorId = visitorId || ip;

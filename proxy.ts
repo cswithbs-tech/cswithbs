@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
 
 const ADMIN_ONLY_PREFIXES = [
+  "/admin/dashboard",
   "/admin/users",
   "/admin/user-data",
   "/admin/analytics",
@@ -47,8 +48,9 @@ export async function proxy(req: NextRequest) {
 
   const isAuthPage =
     pathname.startsWith("/login") || pathname.startsWith("/signup");
-  const isAdminPage = pathname.startsWith("/admin");
-  const isWritersHubPage = pathname.startsWith("/writers-hub");
+  const isAdminPage = pathname === "/admin" || pathname.startsWith("/admin/");
+  const isWritersHubPage =
+    pathname === "/writers-hub" || pathname.startsWith("/writers-hub/");
   const isUnauthorizedPage = pathname.startsWith("/admin/unauthorized");
 
   if (isAuthPage || isAdminPage || isWritersHubPage) {
@@ -135,6 +137,6 @@ export async function proxy(req: NextRequest) {
 // Exclude static assets, SEO files, auth endpoints, and image optimizer to cut edge CPU
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|api/auth|api/payments/razorpay/webhook|robots.txt|sitemap.xml|feed.xml|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|woff|woff2)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|api/auth(?:/|$)|api/payments/razorpay/webhook|robots.txt|sitemap.xml|feed.xml|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|css|js|woff|woff2|ttf|otf)$).*)",
   ],
 };

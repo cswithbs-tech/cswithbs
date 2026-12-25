@@ -1,50 +1,69 @@
-import { NextResponse } from 'next/server';
-import dbConnect from '@/lib/db';
-import Poster from '@/models/Poster';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/app/api/auth/[...nextauth]/route';
+import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
+import dbConnect from "@/lib/db";
+import Poster from "@/models/Poster";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { isAdmin } from "@/lib/authz";
+import { isSafeUrl, pickAllowedFields } from "@/lib/security";
 
-// Helper to check admin access
-const isAdmin = (session: any) => {
-  const roles = session?.user?.roles || [];
-  return Array.isArray(roles)
-    ? roles.some((r: string) => ['SUPER_ADMIN', 'ADMIN'].includes(r.toUpperCase()))
-    : ['SUPER_ADMIN', 'ADMIN'].includes((roles as string).toUpperCase());
-};
+const POSTER_FIELDS = [
+  "title",
+  "subtitle",
+  "description",
+  "imageUrl",
+  "mobileImageUrl",
+  "linkUrl",
+  "ctaText",
+  "isActive",
+  "targetAudience",
+  "startDate",
+  "endDate",
+  "showCloseButton",
+  "aspectRatio",
+] as const;
 
-// GET all posters
 export async function GET() {
   try {
     const session = await getServerSession(authOptions);
-    if (!session || !isAdmin(session)) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    if (!session || !isAdmin(session.user as { roles?: unknown; role?: unknown })) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
     await dbConnect();
-    const posters = await Poster.find().sort({ createdAt: -1 });
+    const posters = await Poster.find().sort({ createdAt: -1 }).lean();
     return NextResponse.json(posters);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error("GET /api/admin/posters failed:", error);
+    return NextResponse.json({ error: "Failed to load posters" }, { status: 500 });
   }
 }
 
-// POST a new poster
 export async function POST(req: Request) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session || !isAdmin(session)) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    if (!session || !isAdmin(session.user as { roles?: unknown; role?: unknown })) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
-    const data = await req.json();
-    await dbConnect();
+    const rawBody = await req.json().catch(() => ({}));
+    const data = pickAllowedFields<Record<string, unknown>>(rawBody, POSTER_FIELDS);
 
-    // If this one is set to active, optionally we could deactivate others,
-    // but the schema allows multiple active (or the frontend can pick the latest one).
-    // Let's just create it.
+    for (const urlField of ["imageUrl", "mobileImageUrl", "linkUrl"]) {
+      if (data[urlField] && !isSafeUrl(data[urlField])) {
+        return NextResponse.json(
+          { error: `Invalid ${urlField}. Only http(s) or relative URLs are allowed.` },
+          { status: 400 },
+        );
+      }
+    }
+
+    await dbConnect();
     const newPoster = await Poster.create(data);
+    revalidatePath("/api/posters/active");
     return NextResponse.json(newPoster, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error("POST /api/admin/posters failed:", error);
+    return NextResponse.json({ error: "Failed to create poster" }, { status: 500 });
   }
 }

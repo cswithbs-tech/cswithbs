@@ -9,7 +9,7 @@ export async function GET(request: Request) {
   try {
     const session = await getServerSession(authOptions);
     const userRoles = (session?.user as any)?.roles || [];
-    const hasEditorRole = Array.isArray(userRoles) ? userRoles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'EDITOR', 'WRITER', 'admin', 'super_admin', 'editor', 'writer'].includes(r)) : ['admin', 'super_admin', 'editor', 'writer'].includes(userRoles);
+    const hasEditorRole = Array.isArray(userRoles) ? userRoles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'WRITER', 'admin', 'super_admin', 'writer'].includes(r)) : ['admin', 'super_admin', 'writer'].includes(userRoles);
     if (!session || !hasEditorRole) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
@@ -37,7 +37,7 @@ export async function DELETE(request: Request) {
   try {
     const session = await getServerSession(authOptions);
     const userRoles = (session?.user as any)?.roles || [];
-    const hasEditorRole = Array.isArray(userRoles) ? userRoles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'EDITOR', 'WRITER', 'admin', 'super_admin', 'editor', 'writer'].includes(r)) : ['admin', 'super_admin', 'editor', 'writer'].includes(userRoles);
+    const hasEditorRole = Array.isArray(userRoles) ? userRoles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'WRITER', 'admin', 'super_admin', 'writer'].includes(r)) : ['admin', 'super_admin', 'writer'].includes(userRoles);
     if (!session || !hasEditorRole) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
@@ -62,8 +62,14 @@ export async function DELETE(request: Request) {
         return NextResponse.json({ error: 'Unauthorized to delete this media' }, { status: 403 });
     }
 
-    // Delete from Cloudinary
-    await cloudinary.uploader.destroy(media.publicId);
+    // Delete from Cloudinary (PDFs are stored with resource_type: "raw")
+    const isPdf =
+      String(media.format || "").toLowerCase() === "pdf" ||
+      String(media.url || "").toLowerCase().includes(".pdf");
+    await cloudinary.uploader.destroy(
+      media.publicId,
+      isPdf ? { resource_type: "raw" } : undefined,
+    );
 
     // Delete from DB
     await Media.findByIdAndDelete(id);
@@ -79,7 +85,7 @@ export async function PATCH(request: Request) {
   try {
     const session = await getServerSession(authOptions);
     const userRoles = (session?.user as any)?.roles || [];
-    const hasEditorRole = Array.isArray(userRoles) ? userRoles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'EDITOR', 'WRITER', 'admin', 'super_admin', 'editor', 'writer'].includes(r)) : ['admin', 'super_admin', 'editor', 'writer'].includes(userRoles);
+    const hasEditorRole = Array.isArray(userRoles) ? userRoles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'WRITER', 'admin', 'super_admin', 'writer'].includes(r)) : ['admin', 'super_admin', 'writer'].includes(userRoles);
     if (!session || !hasEditorRole) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }

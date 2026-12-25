@@ -137,11 +137,14 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       const setData: Record<string, unknown> = {};
 
       if (newRoles !== undefined) {
-        const validRoles = ['USER', 'ADMIN', 'WRITER', 'SUPER_ADMIN'];
-        if (!Array.isArray(newRoles) || !newRoles.every(r => validRoles.includes(r.toUpperCase()))) {
+        const validRoles = ['USER', 'PREMIUM', 'ADMIN', 'WRITER', 'SUPER_ADMIN'];
+        if (
+          !Array.isArray(newRoles) ||
+          !newRoles.every((r) => typeof r === 'string' && validRoles.includes(r.toUpperCase()))
+        ) {
             return NextResponse.json({ error: 'Invalid roles' }, { status: 400 });
         }
-        setData.roles = newRoles.map((r: string) => r.toUpperCase());
+        setData.roles = Array.from(new Set(newRoles.map((r: string) => r.toUpperCase())));
       }
 
       if (isPremium !== undefined) {

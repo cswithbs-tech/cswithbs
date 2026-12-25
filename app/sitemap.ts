@@ -10,6 +10,9 @@ const BASE_URL = 'https://www.cswithbs.com'; // Production URL
 export const revalidate = 3600;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  if (process.env.SKIP_DB_STATIC_PARAMS === 'true') {
+    return [];
+  }
   await dbConnect();
   
   // Fetch Published AND 'Lazy Published' Scheduled Posts

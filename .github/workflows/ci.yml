@@ -6,9 +6,17 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -27,4 +35,5 @@ jobs:
         env:
           NEXTAUTH_SECRET: ci-build-placeholder-secret
           MONGODB_URI: mongodb://127.0.0.1:27017/ci-placeholder
+          SKIP_DB_STATIC_PARAMS: "true"
         run: npm run build

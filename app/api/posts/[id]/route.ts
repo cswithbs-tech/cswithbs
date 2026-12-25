@@ -7,6 +7,8 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import { revalidatePath } from 'next/cache';
 import { pickAllowedFields } from '@/lib/security';
+import { isAdmin, isStaff } from '@/lib/authz';
+import { hasActiveProAccess } from '@/lib/pro-settings';
 
 export async function GET(
     request: Request,
@@ -29,13 +31,27 @@ export async function GET(
 
         if (!isLive) {
             const session = await getServerSession(authOptions);
-            const user = session?.user as any;
-            const roles: string[] = Array.isArray(user?.roles) ? user.roles : [];
-            const isStaff = roles.some((r) => ["ADMIN", "SUPER_ADMIN", "WRITER", "EDITOR"].includes(r.toUpperCase()));
-            const isAuthor = user?.id && post.author?.toString() === user.id;
+            const user = session?.user as { id?: string; roles?: unknown; role?: unknown } | undefined;
+            const isAuthor = Boolean(user?.id && post.author?.toString() === user.id);
 
-            if (!session || (!isStaff && !isAuthor)) {
+            if (!session || (!isStaff(user) && !isAuthor)) {
                 return NextResponse.json({ error: "Post not found" }, { status: 404 });
+            }
+        } else if (post.isRestricted && !post.isFreePreview) {
+            const session = await getServerSession(authOptions);
+            const user = session?.user as { id?: string; roles?: unknown; role?: unknown; isPremium?: boolean } | undefined;
+            const isAuthor = Boolean(user?.id && post.author?.toString() === user.id);
+            const canRead = Boolean(
+                session &&
+                (isStaff(user) || isAuthor || hasActiveProAccess({ isPremium: user?.isPremium, roles: Array.isArray(user?.roles) ? user.roles as string[] : [] }))
+            );
+            if (!canRead) {
+                return NextResponse.json({
+                    ...post,
+                    content: "",
+                    contentJson: null,
+                    isLocked: true,
+                });
             }
         }
 
@@ -100,14 +116,6 @@ export async function PATCH(
 
         const { id } = await params;
         const rawBody = await request.json();
-        const allowedPostFields = [
-            'title', 'slug', 'excerpt', 'content', 'contentJson',
-            'category', 'language', 'image', 'author', 'tags',
-            'featured', 'status', 'scheduledPublishDate', 'isFreePreview',
-            'isRestricted', 'seoTitle', 'seoDescription', 'canonicalUrl',
-            'ogImage', 'noindex'
-        ] as const;
-        const body = pickAllowedFields<Record<string, any>>(rawBody, allowedPostFields);
         await dbConnect();
 
         const post = await Post.findById(id);
@@ -115,17 +123,29 @@ export async function PATCH(
             return NextResponse.json({ error: "Post not found" }, { status: 404 });
         }
 
-        // PERMISSION CHECK
-        const canEdit = 
-            user.roles?.includes('SUPER_ADMIN') || 
-            user.roles?.includes('ADMIN') ||
-            (post.author.toString() === user.id);
-
-        if (!canEdit) {
+        const isSuperOrAdmin = isAdmin(user);
+        const isAuthor = post.author.toString() === user.id;
+        if (!isSuperOrAdmin && !isAuthor) {
             return NextResponse.json({ error: "Unauthorized: You can only edit your own posts." }, { status: 403 });
         }
 
-        const isSuperOrAdmin = user?.roles?.includes('ADMIN') || user?.roles?.includes('SUPER_ADMIN');
+        // Only ADMIN / SUPER_ADMIN can change author, featured, or paywall restriction flags
+        const allowedPostFields = isSuperOrAdmin
+            ? ([
+                'title', 'slug', 'excerpt', 'content', 'contentJson',
+                'category', 'language', 'image', 'author', 'tags',
+                'featured', 'status', 'scheduledPublishDate', 'isFreePreview',
+                'isRestricted', 'seoTitle', 'seoDescription', 'canonicalUrl',
+                'ogImage', 'noindex'
+            ] as const)
+            : ([
+                'title', 'slug', 'excerpt', 'content', 'contentJson',
+                'category', 'language', 'image', 'tags',
+                'status', 'scheduledPublishDate',
+                'seoTitle', 'seoDescription', 'canonicalUrl',
+                'ogImage', 'noindex'
+            ] as const);
+        const body = pickAllowedFields<Record<string, any>>(rawBody, allowedPostFields);
         if (body.status === 'published' || body.status === 'scheduled') {
             if (!isSuperOrAdmin) {
                 body.status = 'pending_approval';
@@ -218,10 +238,8 @@ export async function PATCH(
                     link: `/blog/${finalPost.slug}`
                 });
 
-                console.log(`[DEBUG NOTIFICATION] finalPost.author = ${finalPost.author}, user.id = ${user.id}`);
                 // Personal notification to author (only if someone else approved it)
                 if (String(finalPost.author) !== String(user.id)) {
-                    console.log("[DEBUG NOTIFICATION] Sending 'Your post was approved!' because author !== user.id");
                     await Notification.create({
                         type: 'PERSONAL',
                         recipient: finalPost.author,
@@ -237,7 +255,10 @@ export async function PATCH(
 
         // BUST CACHE
         revalidatePath("/writers-hub/posts");
+        revalidatePath("/blog");
         revalidatePath(`/blog/${finalPost.slug}`);
+        revalidatePath("/sitemap.xml");
+        revalidatePath("/feed.xml");
         revalidatePath("/");
 
         return NextResponse.json(finalPost);

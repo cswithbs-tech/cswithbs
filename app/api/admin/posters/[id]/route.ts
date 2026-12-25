@@ -1,61 +1,95 @@
-import { NextResponse } from 'next/server';
-import dbConnect from '@/lib/db';
-import Poster from '@/models/Poster';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/app/api/auth/[...nextauth]/route';
+import mongoose from "mongoose";
+import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
+import dbConnect from "@/lib/db";
+import Poster from "@/models/Poster";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { isAdmin } from "@/lib/authz";
+import { isSafeUrl, pickAllowedFields } from "@/lib/security";
 
-// Helper to check admin access
-const isAdmin = (session: any) => {
-  const roles = session?.user?.roles || [];
-  return Array.isArray(roles)
-    ? roles.some((r: string) => ['SUPER_ADMIN', 'ADMIN'].includes(r.toUpperCase()))
-    : ['SUPER_ADMIN', 'ADMIN'].includes((roles as string).toUpperCase());
-};
+const POSTER_FIELDS = [
+  "title",
+  "subtitle",
+  "description",
+  "imageUrl",
+  "mobileImageUrl",
+  "linkUrl",
+  "ctaText",
+  "isActive",
+  "targetAudience",
+  "startDate",
+  "endDate",
+  "showCloseButton",
+  "aspectRatio",
+] as const;
 
-// UPDATE a poster
-export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function PATCH(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session || !isAdmin(session)) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    if (!session || !isAdmin(session.user as { roles?: unknown; role?: unknown })) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
     const { id } = await params;
-    const data = await req.json();
-    await dbConnect();
-
-    // If making this one active, we might want to deactivate others (optional, depending on requirements)
-    // For now, let's just update the specific poster.
-    const updatedPoster = await Poster.findByIdAndUpdate(id, data, { new: true });
-    
-    if (!updatedPoster) {
-      return NextResponse.json({ error: 'Poster not found' }, { status: 404 });
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "Invalid poster ID" }, { status: 400 });
     }
 
+    const rawBody = await req.json().catch(() => ({}));
+    const data = pickAllowedFields<Record<string, unknown>>(rawBody, POSTER_FIELDS);
+
+    for (const urlField of ["imageUrl", "mobileImageUrl", "linkUrl"]) {
+      if (data[urlField] && !isSafeUrl(data[urlField])) {
+        return NextResponse.json(
+          { error: `Invalid ${urlField}. Only http(s) or relative URLs are allowed.` },
+          { status: 400 },
+        );
+      }
+    }
+
+    await dbConnect();
+    const updatedPoster = await Poster.findByIdAndUpdate(id, data, { new: true });
+    if (!updatedPoster) {
+      return NextResponse.json({ error: "Poster not found" }, { status: 404 });
+    }
+
+    revalidatePath("/api/posters/active");
     return NextResponse.json(updatedPoster);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error("PATCH /api/admin/posters/[id] failed:", error);
+    return NextResponse.json({ error: "Failed to update poster" }, { status: 500 });
   }
 }
 
-// DELETE a poster
-export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(
+  _req: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session || !isAdmin(session)) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    if (!session || !isAdmin(session.user as { roles?: unknown; role?: unknown })) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
     const { id } = await params;
-    await dbConnect();
-
-    const deletedPoster = await Poster.findByIdAndDelete(id);
-    if (!deletedPoster) {
-      return NextResponse.json({ error: 'Poster not found' }, { status: 404 });
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "Invalid poster ID" }, { status: 400 });
     }
 
-    return NextResponse.json({ message: 'Poster deleted successfully' });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    await dbConnect();
+    const deletedPoster = await Poster.findByIdAndDelete(id);
+    if (!deletedPoster) {
+      return NextResponse.json({ error: "Poster not found" }, { status: 404 });
+    }
+
+    revalidatePath("/api/posters/active");
+    return NextResponse.json({ message: "Poster deleted successfully" });
+  } catch (error) {
+    console.error("DELETE /api/admin/posters/[id] failed:", error);
+    return NextResponse.json({ error: "Failed to delete poster" }, { status: 500 });
   }
 }

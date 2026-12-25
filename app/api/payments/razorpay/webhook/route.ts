@@ -112,6 +112,13 @@ export async function POST(req: Request) {
     ).lean();
 
     if (!claimed) {
+      const dbUser = await User.findById(userId).select("isPremium").lean();
+      if (dbUser && !dbUser.isPremium) {
+        await User.findByIdAndUpdate(userId, {
+          $set: { isPremium: true, premiumExpiryDate: null },
+          $addToSet: { roles: "PREMIUM" },
+        });
+      }
       return NextResponse.json({ received: true, alreadyProcessed: true });
     }
 

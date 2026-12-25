@@ -106,9 +106,16 @@ export async function POST(req: Request) {
       );
     }
 
-    // Idempotency: if this exact user/order/payment was already finalized, return OK without duplicating records
+    // Idempotency: if already marked paid for this exact user/order/payment, ensure PRO is actually active
     if (orderDoc.status === "paid") {
       if (orderDoc.paymentId === paymentId) {
+        const dbUser = await User.findById(userId).select("isPremium roles").lean();
+        if (dbUser && !dbUser.isPremium) {
+          await User.findByIdAndUpdate(userId, {
+            $set: { isPremium: true, premiumExpiryDate: null },
+            $addToSet: { roles: "PREMIUM" },
+          });
+        }
         return NextResponse.json({
           success: true,
           alreadyVerified: true,

@@ -11,10 +11,17 @@ export const dynamic = "force-dynamic";
 
 interface AdminSession {
   user?: {
+    id?: string | null;
     name?: string | null;
     email?: string | null;
     roles?: string[];
   };
+}
+
+function isSuperAdminSession(session: AdminSession | null): boolean {
+  const roles = session?.user?.roles;
+  if (!Array.isArray(roles)) return false;
+  return roles.some((r) => String(r).toUpperCase() === "SUPER_ADMIN");
 }
 
 function isAdminSession(session: AdminSession | null): boolean {
@@ -67,6 +74,27 @@ export async function PATCH(
     }
 
     await dbConnect();
+
+    const preCheck = await PaymentRequest.findById(id)
+      .select("user status method")
+      .lean();
+    if (!preCheck) {
+      return NextResponse.json(
+        { error: "Payment request not found" },
+        { status: 404 },
+      );
+    }
+
+    if (
+      !isSuperAdminSession(session) &&
+      session.user?.id &&
+      String(preCheck.user) === String(session.user.id)
+    ) {
+      return NextResponse.json(
+        { error: "Admins cannot approve or reject their own payment request." },
+        { status: 403 },
+      );
+    }
 
     const reviewer = session.user?.email || session.user?.name || "Admin";
     const nextStatus = action === "approve" ? "approved" : "rejected";

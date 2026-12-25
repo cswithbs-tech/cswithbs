@@ -228,6 +228,7 @@ export async function PATCH(req: Request) {
     // BUST CACHE
     revalidateTag("site-settings", { expire: 0 });
     revalidatePath("/", "layout");
+    revalidatePath("/api/payments/config");
     revalidatePath("/pricing");
     revalidatePath("/courses");
     revalidatePath("/profile");

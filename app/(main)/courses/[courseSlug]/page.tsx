@@ -27,11 +27,16 @@ export const dynamicParams = true; // Allow new courses to be accessed dynamical
 import type { Metadata } from "next";
 
 export async function generateStaticParams() {
-  await dbConnect();
-  const subjects = await Subject.find({ status: { $ne: "draft" } }).select("slug").lean();
-  return subjects.map((subject: any) => ({
-    courseSlug: subject.slug,
-  }));
+  if (process.env.SKIP_DB_STATIC_PARAMS === "true") return [];
+  try {
+    await dbConnect();
+    const subjects = await Subject.find({ status: "published" }).select("slug").lean();
+    return subjects.map((subject: any) => ({
+      courseSlug: subject.slug,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 export async function generateMetadata({

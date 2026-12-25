@@ -117,7 +117,7 @@ export const Footer = async () => {
             <ul className="flex flex-col gap-3 text-sm text-muted">
               <li>
                 <Link
-                  href="/study"
+                  href="/courses/all"
                   className="hover:text-accent transition-colors"
                 >
                   Study Materials
@@ -235,7 +235,7 @@ export const Footer = async () => {
             <p className="text-zinc-500 light:text-muted">
               Developed and designed by{" "}
               <a
-                href="http://www.amarnathbera.in"
+                href="https://www.amarnathbera.in"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="hover:text-white light:hover:text-foreground transition-colors  decoration-white/20 light:decoration-border underline-offset-4"

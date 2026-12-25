@@ -134,7 +134,11 @@ async function getBlogData(searchParams: {
     }
 
     if (searchParams.author) {
-      query.author = searchParams.author;
+      if (/^[a-fA-F0-9]{24}$/.test(searchParams.author)) {
+        query.author = searchParams.author;
+      } else {
+        query.author = "000000000000000000000000";
+      }
     }
 
     const isFiltering = !!(

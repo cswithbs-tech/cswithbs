@@ -33,10 +33,10 @@ const CollaborationSchema = new Schema(
   { timestamps: true }
 );
 
-// Prevent mongoose overwrite model error in next.js dev mode
-if (mongoose.models?.Collaboration) {
+// Only reset model cache in dev so hot-reloading picks up schema changes
+if (process.env.NODE_ENV !== 'production' && mongoose.models?.Collaboration) {
   delete mongoose.models.Collaboration;
 }
 
-export const Collaboration = mongoose.model<ICollaboration>('Collaboration', CollaborationSchema);
+export const Collaboration = mongoose.models.Collaboration || mongoose.model<ICollaboration>('Collaboration', CollaborationSchema);
 export default Collaboration;

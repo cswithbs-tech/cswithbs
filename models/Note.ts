@@ -63,7 +63,7 @@ const NoteSchema: Schema = new Schema(
     featured: { type: Boolean, default: false },
     status: {
       type: String,
-      enum: ["draft", "published", "archived", "scheduled"],
+      enum: ["draft", "pending_approval", "published", "archived", "scheduled"],
       default: "draft",
     },
     scheduledPublishDate: { type: Date },

@@ -45,33 +45,38 @@ interface LeanResourceItem {
 }
 
 export async function generateStaticParams() {
-  await dbConnect();
-  const now = new Date();
-  const activeSubjects = (await Subject.find({ status: { $ne: "draft" } })
-    .select("_id slug")
-    .lean()) as unknown as LeanSubjectRef[];
+  if (process.env.SKIP_DB_STATIC_PARAMS === "true") return [];
+  try {
+    await dbConnect();
+    const now = new Date();
+    const activeSubjects = (await Subject.find({ status: "published" })
+      .select("_id slug")
+      .lean()) as unknown as LeanSubjectRef[];
 
-  const subjectSlugMap = new Map<string, string>();
-  for (const s of activeSubjects) {
-    subjectSlugMap.set(s._id.toString(), s.slug);
+    const subjectSlugMap = new Map<string, string>();
+    for (const s of activeSubjects) {
+      subjectSlugMap.set(s._id.toString(), s.slug);
+    }
+
+    const notes = (await Note.find({
+      subject: { $in: Array.from(subjectSlugMap.keys()) },
+      $or: [
+        { status: "published" },
+        { status: "scheduled", scheduledPublishDate: { $lte: now } },
+      ],
+    })
+      .select("slug subject")
+      .lean()) as unknown as LeanNoteRef[];
+
+    return notes
+      .filter((n) => n.subject && subjectSlugMap.has(n.subject.toString()))
+      .map((n) => ({
+        courseSlug: subjectSlugMap.get(n.subject!.toString())!,
+        lessonSlug: n.slug,
+      }));
+  } catch {
+    return [];
   }
-
-  const notes = (await Note.find({
-    subject: { $in: Array.from(subjectSlugMap.keys()) },
-    $or: [
-      { status: "published" },
-      { status: "scheduled", scheduledPublishDate: { $lte: now } },
-    ],
-  })
-    .select("slug subject")
-    .lean()) as unknown as LeanNoteRef[];
-
-  return notes
-    .filter((n) => n.subject && subjectSlugMap.has(n.subject.toString()))
-    .map((n) => ({
-      courseSlug: subjectSlugMap.get(n.subject!.toString())!,
-      lessonSlug: n.slug,
-    }));
 }
 
 export async function generateMetadata({

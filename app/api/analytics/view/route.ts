@@ -23,9 +23,16 @@ export async function POST(request: Request) {
 
     await dbConnect();
 
-    // Single atomic increment + projection (cuts DB round-trips in half)
+    // Single atomic increment + projection (supports published & scheduled-live posts)
+    const now = new Date();
     const updated = await Post.findOneAndUpdate(
-      { slug, status: "published" },
+      {
+        slug,
+        $or: [
+          { status: "published" },
+          { status: "scheduled", scheduledPublishDate: { $lte: now } },
+        ],
+      },
       { $inc: { views: 1 } },
       { new: true, projection: { views: 1 } },
     ).lean();

@@ -65,6 +65,7 @@ export function UpiQrModal({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !submitting) {
+        setStep("scan");
         onClose();
       }
     };

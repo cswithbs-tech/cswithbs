@@ -21,20 +21,25 @@ export const revalidate = 3600;
 export const dynamicParams = true;
 
 export async function generateStaticParams() {
-  await dbConnect();
-  const now = new Date();
-  const posts = await Post.find({
-    $or: [
-      { status: "published" },
-      { status: "scheduled", scheduledPublishDate: { $lte: now } },
-    ],
-  })
-    .select("slug")
-    .lean();
+  if (process.env.SKIP_DB_STATIC_PARAMS === "true") return [];
+  try {
+    await dbConnect();
+    const now = new Date();
+    const posts = await Post.find({
+      $or: [
+        { status: "published" },
+        { status: "scheduled", scheduledPublishDate: { $lte: now } },
+      ],
+    })
+      .select("slug")
+      .lean();
 
-  return (posts as Array<{ slug?: string }>)
-    .filter((p) => Boolean(p.slug))
-    .map((p) => ({ slug: p.slug! }));
+    return (posts as Array<{ slug?: string }>)
+      .filter((p) => Boolean(p.slug))
+      .map((p) => ({ slug: p.slug! }));
+  } catch {
+    return [];
+  }
 }
 
 export async function generateMetadata({
