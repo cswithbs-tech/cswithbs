@@ -5,15 +5,12 @@ import { resend } from "@/lib/email";
 import dbConnect from "@/lib/db";
 import User from "@/models/User";
 
+import { isSuperAdmin } from "@/lib/authz";
+
 export async function GET() {
   try {
     const session = await getServerSession(authOptions);
-    const userRoles = (session?.user as any)?.roles || [];
-    const hasAdminRole = Array.isArray(userRoles)
-      ? userRoles.some((r) => ["ADMIN", "SUPER_ADMIN", "admin", "super_admin"].includes(r))
-      : ["admin", "super_admin"].includes(userRoles);
-
-    if (!session || !hasAdminRole) {
+    if (!session || !isSuperAdmin(session.user as { roles?: unknown; role?: unknown })) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 

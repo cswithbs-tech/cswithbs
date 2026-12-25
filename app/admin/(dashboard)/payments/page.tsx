@@ -94,21 +94,22 @@ function AdminPaymentsContent() {
   }, [loadRequests, statusFilter, showToast]);
 
   useEffect(() => {
-    if (activeTab !== "requests") return;
     let cancelled = false;
     loadRequests(statusFilter)
       .then((data) => {
         if (cancelled) return;
-        setRequests(data.requests || []);
+        if (activeTab === "requests") {
+          setRequests(data.requests || []);
+        }
         if (data.counts) setCounts(data.counts);
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!cancelled && activeTab === "requests") {
           showToast("Failed to load payment requests", "error");
         }
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && activeTab === "requests") setLoading(false);
       });
 
     return () => {
@@ -308,8 +309,21 @@ function AdminPaymentsContent() {
                           )}
                         </td>
                         <td className="px-5 py-4">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-bold text-amber-400">{row.amountLabel}</span>
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${
+                              row.method === "razorpay_checkout"
+                                ? "bg-blue-500/15 border-blue-500/30 text-blue-300"
+                                : row.method === "whatsapp_upi"
+                                  ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                                  : "bg-zinc-800 border-zinc-700 text-zinc-300"
+                            }`}>
+                              {row.method === "razorpay_checkout"
+                                ? "Razorpay"
+                                : row.method === "whatsapp_upi"
+                                  ? "WhatsApp"
+                                  : "UPI QR"}
+                            </span>
                             {row.referenceCode && (
                               <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/25 font-mono text-[10px] font-bold text-amber-300 select-all">
                                 {row.referenceCode}
@@ -436,7 +450,7 @@ function AdminPaymentsContent() {
             <h3 className="text-lg font-bold text-white">Reject Payment Request</h3>
             <p className="text-xs text-zinc-400">
               UTR <span className="font-mono text-zinc-200">{rejectModalRow.utrNumber}</span> by{" "}
-              <span className="text-zinc-200">{rejectModalRow.user?.email}</span>. Add an optional reason sent to the student:
+              <span className="text-zinc-200">{rejectModalRow.user?.email || "Deleted User"}</span>. Add an optional reason sent to the student:
             </p>
             <textarea
               rows={3}

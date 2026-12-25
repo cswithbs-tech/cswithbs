@@ -57,113 +57,170 @@ export async function GET(request: Request) {
         startDate = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     }
 
-    // 1. History: Comparisons
-    // A. Unique Visitors (The "Real" Traffic)
-    const historyVisitors = await PageView.aggregate([
-      { $match: { createdAt: { $gte: startDate } } },
-      {
-        $group: {
-          _id: { $dateToString: { format: dateFormat, date: "$createdAt" } },
-          visitors: { $addToSet: "$visitorId" }
-        }
-      },
-      {
-        $project: {
-          _id: 1,
-          count: { $size: "$visitors" }
-        }
-      },
-      { $sort: { _id: 1 } }
-    ]);
-
-    // B. Total Page Views (The "Volume")
-    const historyViews = await PageView.aggregate([
-      { $match: { createdAt: { $gte: startDate } } },
-      {
-        $group: {
-          _id: { $dateToString: { format: dateFormat, date: "$createdAt" } },
-          count: { $sum: 1 }
-        }
-      },
-      { $sort: { _id: 1 } }
-    ]);
-
-    // 2. New vs Returning (User based)
-    // New Users (Created in range)
-    const historyNew = await Visitor.aggregate([
-      { $match: { createdAt: { $gte: startDate } } },
-       {
-        $group: {
-          _id: { $dateToString: { format: dateFormat, date: "$createdAt" } },
-          count: { $sum: 1 }
-        }
-      },
-      { $sort: { _id: 1 } }
-    ]);
-
-    // Returning Users (Active in range, but created before? Or just visitCount > 1?)
-    // "Returning" typically means users who have visited before.
-    // We'll approximate using lastSeen in range AND visitCount > 1.
-    // Note: This matches distinct Users, not Hits.
-    const historyReturning = await Visitor.aggregate([
-      { $match: { lastSeen: { $gte: startDate }, visitCount: { $gt: 1 } } },
-       {
-        $group: {
-          _id: { $dateToString: { format: dateFormat, date: "$lastSeen" } }, // Use lastSeen
-          count: { $sum: 1 }
-        }
-      },
-      { $sort: { _id: 1 } }
-    ]);
-    
-    // 3. Stats Cards (Users in Range)
-    const totalInRange = await Visitor.countDocuments({ lastSeen: { $gte: startDate } }); // Active Users
-    const newInRange = await Visitor.countDocuments({ createdAt: { $gte: startDate } });
-    const returningInRange = await Visitor.countDocuments({ lastSeen: { $gte: startDate }, visitCount: { $gt: 1 } });
-    
-    const bounceRate = 0; // Still no session tracking for reliable bounce rate
-
-    // 4. Breakdowns
-    // Top Pages (Most Viewed) -> PageView
-    const pages = await PageView.aggregate([
+    // Group PageViews by (visitorId, UTC day) and cap each daily session at 4h
+    // so returning visitors days apart don't inflate avgSessionDuration to hundreds of hours.
+    const [
+      historyVisitors,
+      historyViews,
+      historyNew,
+      historyReturning,
+      totalInRange,
+      newInRange,
+      returningInRange,
+      pages,
+      referrers,
+      devices,
+      os,
+      browsers,
+      rawCountries,
+      liveUsers,
+      sessionStats,
+      historySignups,
+      historyComments,
+      totalUsers,
+      totalComments,
+      totalSubscribers,
+      totalVisitorsAllTime,
+      totalCourses,
+      totalLessons,
+      likesAggregation,
+      noteLikesAggregation,
+    ] = await Promise.all([
+      PageView.aggregate([
+        { $match: { createdAt: { $gte: startDate } } },
+        {
+          $group: {
+            _id: { $dateToString: { format: dateFormat, date: "$createdAt" } },
+            visitors: { $addToSet: "$visitorId" },
+          },
+        },
+        { $project: { _id: 1, count: { $size: "$visitors" } } },
+        { $sort: { _id: 1 } },
+      ]),
+      PageView.aggregate([
+        { $match: { createdAt: { $gte: startDate } } },
+        {
+          $group: {
+            _id: { $dateToString: { format: dateFormat, date: "$createdAt" } },
+            count: { $sum: 1 },
+          },
+        },
+        { $sort: { _id: 1 } },
+      ]),
+      Visitor.aggregate([
+        { $match: { createdAt: { $gte: startDate } } },
+        {
+          $group: {
+            _id: { $dateToString: { format: dateFormat, date: "$createdAt" } },
+            count: { $sum: 1 },
+          },
+        },
+        { $sort: { _id: 1 } },
+      ]),
+      Visitor.aggregate([
+        { $match: { lastSeen: { $gte: startDate }, visitCount: { $gt: 1 } } },
+        {
+          $group: {
+            _id: { $dateToString: { format: dateFormat, date: "$lastSeen" } },
+            count: { $sum: 1 },
+          },
+        },
+        { $sort: { _id: 1 } },
+      ]),
+      Visitor.countDocuments({ lastSeen: { $gte: startDate } }),
+      Visitor.countDocuments({ createdAt: { $gte: startDate } }),
+      Visitor.countDocuments({ lastSeen: { $gte: startDate }, visitCount: { $gt: 1 } }),
+      PageView.aggregate([
         { $match: { createdAt: { $gte: startDate } } },
         { $group: { _id: "$path", count: { $sum: 1 } } },
         { $sort: { count: -1 } },
-        { $limit: 10 }
-    ]);
-
-    // Referrers/Device/OS -> Visitor (Audience Profile)
-    // Filter by lastSeen to capture "Active Audience"
-    const referrers = await Visitor.aggregate([
+        { $limit: 10 },
+      ]),
+      Visitor.aggregate([
         { $match: { lastSeen: { $gte: startDate } } },
         { $group: { _id: "$referrer", count: { $sum: 1 } } },
         { $sort: { count: -1 } },
-        { $limit: 10 }
-    ]);
-
-     const devices = await Visitor.aggregate([
+        { $limit: 10 },
+      ]),
+      Visitor.aggregate([
         { $match: { lastSeen: { $gte: startDate } } },
         { $group: { _id: "$device", count: { $sum: 1 } } },
-        { $sort: { count: -1 } }
-    ]);
-
-     const os = await Visitor.aggregate([
+        { $sort: { count: -1 } },
+      ]),
+      Visitor.aggregate([
         { $match: { lastSeen: { $gte: startDate } } },
         { $group: { _id: "$os", count: { $sum: 1 } } },
-        { $sort: { count: -1 } }
-    ]);
-
-    const browsers = await Visitor.aggregate([
+        { $sort: { count: -1 } },
+      ]),
+      Visitor.aggregate([
         { $match: { lastSeen: { $gte: startDate } } },
         { $group: { _id: "$browser", count: { $sum: 1 } } },
-        { $sort: { count: -1 } }
-    ]);
-
-    // NEW: Countries (normalized & deduplicated)
-    const rawCountries = await Visitor.aggregate([
+        { $sort: { count: -1 } },
+      ]),
+      Visitor.aggregate([
         { $match: { lastSeen: { $gte: startDate } } },
         { $group: { _id: "$country", count: { $sum: 1 } } },
+      ]),
+      Visitor.countDocuments({
+        lastSeen: { $gte: new Date(Date.now() - 15 * 60 * 1000) },
+      }),
+      PageView.aggregate([
+        { $match: { createdAt: { $gte: startDate } } },
+        {
+          $group: {
+            _id: {
+              visitorId: "$visitorId",
+              day: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
+            },
+            firstVisit: { $min: "$createdAt" },
+            lastVisit: { $max: "$createdAt" },
+            views: { $sum: 1 },
+          },
+        },
+        {
+          $project: {
+            duration: {
+              $min: [
+                { $subtract: ["$lastVisit", "$firstVisit"] },
+                4 * 60 * 60 * 1000,
+              ],
+            },
+            views: 1,
+          },
+        },
+        { $group: { _id: null, avgDuration: { $avg: "$duration" } } },
+      ]),
+      User.aggregate([
+        { $match: { createdAt: { $gte: startDate } } },
+        {
+          $group: {
+            _id: { $dateToString: { format: dateFormat, date: "$createdAt" } },
+            count: { $sum: 1 },
+          },
+        },
+        { $sort: { _id: 1 } },
+      ]),
+      Comment.aggregate([
+        { $match: { createdAt: { $gte: startDate } } },
+        {
+          $group: {
+            _id: { $dateToString: { format: dateFormat, date: "$createdAt" } },
+            count: { $sum: 1 },
+          },
+        },
+        { $sort: { _id: 1 } },
+      ]),
+      User.countDocuments({}),
+      Comment.countDocuments({}),
+      Subscriber.countDocuments({}),
+      Visitor.countDocuments({}),
+      Subject.countDocuments({}),
+      Note.countDocuments({}),
+      Post.aggregate([{ $group: { _id: null, totalLikes: { $sum: "$likes" } } }]),
+      Note.aggregate([{ $group: { _id: null, totalLikes: { $sum: "$likes" } } }]),
     ]);
+
+    const bounceRate = 0;
 
     const countryMap = new Map<string, { code: string; name: string; count: number }>();
     for (const raw of (rawCountries || [])) {
@@ -190,78 +247,8 @@ export async function GET(request: Request) {
         count: c.count
       }));
 
-    // NEW: Live Users (Active in last 15 mins)
-    const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
-    const liveUsers = await Visitor.countDocuments({ lastSeen: { $gte: fifteenMinutesAgo } });
+    const avgSessionDuration = sessionStats.length > 0 ? Math.round(sessionStats[0].avgDuration / 1000) : 0;
 
-    // NEW: Average Session Duration (Approximation)
-    // Group PageViews by IP (User)
-    // Calculate difference between first and last pageview in the period
-    const sessionStats = await PageView.aggregate([
-      { $match: { createdAt: { $gte: startDate } } },
-      {
-        $group: {
-          _id: "$visitorId",
-          firstVisit: { $min: "$createdAt" },
-          lastVisit: { $max: "$createdAt" },
-          views: { $sum: 1 }
-        }
-      },
-      {
-         $project: {
-           duration: { $subtract: ["$lastVisit", "$firstVisit"] },
-           views: 1
-         }
-      },
-      {
-        $group: {
-          _id: null,
-          avgDuration: { $avg: "$duration" } // in milliseconds
-        }
-      }
-    ]);
-
-    const avgSessionDuration = sessionStats.length > 0 ? Math.round(sessionStats[0].avgDuration / 1000) : 0; // seconds
-
-    // 5. Growth Analytics (Signups)
-    const historySignups = await User.aggregate([
-      { $match: { createdAt: { $gte: startDate } } },
-      {
-        $group: {
-          _id: { $dateToString: { format: dateFormat, date: "$createdAt" } },
-          count: { $sum: 1 }
-        }
-      },
-      { $sort: { _id: 1 } }
-    ]);
-
-    // 6. Engagement Analytics (Comments)
-    const historyComments = await Comment.aggregate([
-       { $match: { createdAt: { $gte: startDate } } },
-       {
-         $group: {
-            _id: { $dateToString: { format: dateFormat, date: "$createdAt" } },
-            count: { $sum: 1 }
-         }
-       },
-       { $sort: { _id: 1 } }
-    ]);
-
-    // Totals for "All Time" contexts or simplified stats
-    const totalUsers = await User.countDocuments({});
-    const totalComments = await Comment.countDocuments({});
-    const totalSubscribers = await Subscriber.countDocuments({});
-    const totalVisitorsAllTime = await Visitor.countDocuments({}); // All time unique visitors
-    const totalCourses = await Subject.countDocuments({});
-    const totalLessons = await Note.countDocuments({});
-
-    // Aggregate absolute total likes from all posts and notes
-    const likesAggregation = await Post.aggregate([
-        { $group: { _id: null, totalLikes: { $sum: "$likes" } } }
-    ]);
-    const noteLikesAggregation = await Note.aggregate([
-        { $group: { _id: null, totalLikes: { $sum: "$likes" } } }
-    ]);
     const postLikes = likesAggregation.length > 0 ? likesAggregation[0].totalLikes : 0;
     const noteLikes = noteLikesAggregation.length > 0 ? noteLikesAggregation[0].totalLikes : 0;
     const totalLikes = postLikes + noteLikes;

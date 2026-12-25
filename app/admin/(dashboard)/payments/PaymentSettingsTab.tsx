@@ -2,12 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import {
   CreditCard,
   Upload,
   RefreshCw,
   Clock,
   User,
+  ShieldAlert,
 } from "lucide-react";
 import { useToast } from "@/app/context/ToastContext";
 import { DEFAULT_PRO_CONFIG } from "@/lib/pro-settings";
@@ -75,7 +77,13 @@ const INITIAL_FORM: ProFormState = {
 
 export function PaymentSettingsTab() {
   const router = useRouter();
+  const { data: session } = useSession();
   const { showToast } = useToast();
+
+  const sessionRoles = Array.isArray((session?.user as { roles?: string[] } | undefined)?.roles)
+    ? ((session?.user as { roles?: string[] }).roles || []).map((r) => String(r).toUpperCase())
+    : [];
+  const isSuperAdmin = sessionRoles.includes("SUPER_ADMIN");
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -181,37 +189,44 @@ export function PaymentSettingsTab() {
   };
 
   const saveChanges = async () => {
+    if (!isSuperAdmin) {
+      showToast("Only a Super Admin can modify payment settings.", "error");
+      return;
+    }
     setSaving(true);
     try {
       const keys = (Object.keys(formState) as Array<keyof ProFormState>).filter(
         (key) => formState[key] !== originalState[key],
       );
 
-      await Promise.all(
-        keys.map(async (key) => {
-          const res = await fetch("/api/admin/settings", {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ key, value: formState[key] }),
-          });
-          if (!res.ok) throw new Error(`Failed to update ${key}`);
-          const updated = await res.json();
-          setMetadata((prev) => ({
-            ...prev,
-            [key]: {
-              value: updated.value,
-              updatedBy: updated.updatedBy,
-              updatedAt: updated.updatedAt,
-            },
-          }));
-        }),
-      );
+      for (const key of keys) {
+        const res = await fetch("/api/admin/settings", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key, value: formState[key] }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error || `Failed to update ${key}`);
+        }
+        setOriginalState((prev) => ({ ...prev, [key]: formState[key] }));
+        setMetadata((prev) => ({
+          ...prev,
+          [key]: {
+            value: data.value,
+            updatedBy: data.updatedBy,
+            updatedAt: data.updatedAt,
+          },
+        }));
+      }
 
-      setOriginalState(formState);
       showToast("Payment settings saved successfully", "success");
       router.refresh();
-    } catch {
-      showToast("Failed to save payment settings", "error");
+    } catch (error) {
+      showToast(
+        error instanceof Error ? error.message : "Failed to save payment settings",
+        "error",
+      );
     } finally {
       setSaving(false);
     }
@@ -248,6 +263,13 @@ export function PaymentSettingsTab() {
           Control whether the live <code className="text-accent font-mono text-xs">/pricing</code> page is active or falls back to the &ldquo;PRO is coming soon!&rdquo; alert.
         </p>
       </div>
+
+      {!isSuperAdmin && (
+        <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 flex items-center gap-2.5 text-xs text-amber-300">
+          <ShieldAlert size={16} className="shrink-0" />
+          <span>Read-only view: Only a <strong>Super Admin</strong> can modify payment configuration.</span>
+        </div>
+      )}
 
       {/* Master Toggle */}
       <div className="flex items-center justify-between gap-4 p-4 rounded-xl border border-zinc-800 bg-black/40">
@@ -496,7 +518,7 @@ export function PaymentSettingsTab() {
           <button
             type="button"
             onClick={saveChanges}
-            disabled={!hasChanges || saving}
+            disabled={!hasChanges || saving || !isSuperAdmin}
             className="px-5 py-2 text-xs font-bold text-black bg-accent hover:bg-accent-hover rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50"
           >
             {saving ? (

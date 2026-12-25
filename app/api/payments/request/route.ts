@@ -60,9 +60,17 @@ function isValidImageBuffer(buf: Buffer): boolean {
   ) {
     return true;
   }
-  // AVIF / HEIF: ....ftyp
-  if (buf[4] === 0x66 && buf[5] === 0x74 && buf[6] === 0x79 && buf[7] === 0x70) {
-    return true;
+  // AVIF / HEIF: ....ftyp + valid image brand (avif, avis, heic, heix, mif1, msf1)
+  if (
+    buf[4] === 0x66 &&
+    buf[5] === 0x74 &&
+    buf[6] === 0x79 &&
+    buf[7] === 0x70
+  ) {
+    const brand = buf.subarray(8, 12).toString("ascii").toLowerCase();
+    return ["avif", "avis", "heic", "heix", "hevc", "hevx", "mif1", "msf1"].includes(
+      brand,
+    );
   }
   return false;
 }
@@ -182,6 +190,7 @@ export async function POST(req: Request) {
     let utrNumber = "";
     let note = "";
     let screenshotUrl = "";
+    let pendingFile: File | null = null;
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await req.formData();
@@ -204,38 +213,18 @@ export async function POST(req: Request) {
             { status: 413 },
           );
         }
-
-        const buffer = Buffer.from(await file.arrayBuffer());
-        if (!isValidImageBuffer(buffer)) {
-          return NextResponse.json(
-            { error: "Invalid image file content. Please upload a valid screenshot." },
-            { status: 400 },
-          );
-        }
-
-        const uploaded = await new Promise<{ secure_url: string }>(
-          (resolve, reject) => {
-            cloudinary.uploader
-              .upload_stream(
-                {
-                  folder: "cswithbs/payment_proofs",
-                  resource_type: "image",
-                },
-                (err, result) => {
-                  if (err || !result?.secure_url) {
-                    reject(err || new Error("Upload failed"));
-                  } else {
-                    resolve({ secure_url: result.secure_url });
-                  }
-                },
-              )
-              .end(buffer);
-          },
-        );
-        screenshotUrl = uploaded.secure_url;
+        pendingFile = file;
       }
     } else {
-      const body = await req.json();
+      let body: Record<string, unknown>;
+      try {
+        body = (await req.json()) as Record<string, unknown>;
+      } catch {
+        return NextResponse.json(
+          { error: "Invalid request payload." },
+          { status: 400 },
+        );
+      }
       utrNumber = String(body.utrNumber || "")
         .replace(/\s+/g, "")
         .toUpperCase();
@@ -244,6 +233,7 @@ export async function POST(req: Request) {
       screenshotUrl = "";
     }
 
+    // Validate UTR and duplicate BEFORE uploading screenshot to Cloudinary (prevents orphaned assets)
     if (!isValidUtr(utrNumber)) {
       return NextResponse.json(
         {
@@ -263,6 +253,37 @@ export async function POST(req: Request) {
         },
         { status: 409 },
       );
+    }
+
+    if (pendingFile) {
+      const buffer = Buffer.from(await pendingFile.arrayBuffer());
+      if (!isValidImageBuffer(buffer)) {
+        return NextResponse.json(
+          { error: "Invalid image file content. Please upload a valid screenshot." },
+          { status: 400 },
+        );
+      }
+
+      const uploaded = await new Promise<{ secure_url: string }>(
+        (resolve, reject) => {
+          cloudinary.uploader
+            .upload_stream(
+              {
+                folder: "cswithbs/payment_proofs",
+                resource_type: "image",
+              },
+              (err, result) => {
+                if (err || !result?.secure_url) {
+                  reject(err || new Error("Upload failed"));
+                } else {
+                  resolve({ secure_url: result.secure_url });
+                }
+              },
+            )
+            .end(buffer);
+        },
+      );
+      screenshotUrl = uploaded.secure_url;
     }
 
     const referenceCode = getPaymentReferenceCode(sessionUser.id);
@@ -298,10 +319,15 @@ export async function POST(req: Request) {
       { status: 201 },
     );
   } catch (error: unknown) {
-    const mongoError = error as { code?: number };
+    const mongoError = error as { code?: number; keyPattern?: Record<string, number> };
     if (mongoError?.code === 11000) {
+      const isPendingDup = Boolean(mongoError.keyPattern?.user);
       return NextResponse.json(
-        { error: "This UTR / Transaction ID has already been submitted." },
+        {
+          error: isPendingDup
+            ? "You already have a pending payment request under review. Please wait for verification."
+            : "This UTR / Transaction ID has already been submitted.",
+        },
         { status: 409 },
       );
     }

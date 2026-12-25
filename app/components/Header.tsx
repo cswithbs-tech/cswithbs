@@ -28,7 +28,7 @@ export const Header = () => {
   const [isMobileProfileOpen, setIsMobileProfileOpen] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isVisible, setIsVisible] = useState(true);
-  const [lastScrollY, setLastScrollY] = useState(0);
+  const lastScrollYRef = useRef(0);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -93,62 +93,28 @@ export const Header = () => {
     setIsMobileProfileOpen(false);
   }, [pathname]);
 
-  const [siteTitle, setSiteTitle] = useState("CSwithBS");
-
-  useEffect(() => {
-    fetch("/api/admin/settings")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!data) return;
-        const siteTitle = data.site_title?.value;
-        if (siteTitle && siteTitle !== "CSWITHBS") {
-          setSiteTitle(siteTitle);
-        }
-      })
-      .catch((err) => console.error("Header site title fetch error", err));
-  }, []);
-
-  // Scroll-Aware Header Logic
+  // Scroll-Aware Header Logic (useRef avoids re-renders & listener churn on scroll)
   useEffect(() => {
     const controlNavbar = () => {
-      if (typeof window !== "undefined") {
-        const currentScrollY = window.scrollY;
+      if (typeof window === "undefined") return;
+      const currentScrollY = window.scrollY;
+      const prevY = lastScrollYRef.current;
 
-        // Close dropdowns on any significant scroll
-        if (Math.abs(currentScrollY - lastScrollY) > 10) {
-          setIsDropdownOpen(false);
-        }
+      if (Math.abs(currentScrollY - prevY) > 10) {
+        setIsDropdownOpen(false);
+        lastScrollYRef.current = currentScrollY;
+      }
 
-        // At the very top, always show
-        if (currentScrollY < 50) {
-          setIsVisible(true);
-        }
-        // Scrolling down (require at least 10px movement to avoid jitter)
-        else if (currentScrollY > lastScrollY + 10) {
-          // --- TEMPORARILY DISABLED HEADER AUTO-HIDE (Future Feature) ---
-          // if (!isMobileMenuOpen) {
-          //   setIsVisible(false);
-          // }
-        }
-        // Scrolling up (require at least 10px movement)
-        else if (currentScrollY < lastScrollY - 10) {
-          setIsVisible(true);
-        }
-
-        // Only update lastScrollY if we actually moved significantly
-        if (Math.abs(currentScrollY - lastScrollY) > 10) {
-          setLastScrollY(currentScrollY);
-        }
+      if (currentScrollY < 50 || currentScrollY < prevY - 10) {
+        setIsVisible(true);
       }
     };
 
-    if (typeof window !== "undefined") {
-      window.addEventListener("scroll", controlNavbar);
-      return () => {
-        window.removeEventListener("scroll", controlNavbar);
-      };
-    }
-  }, [lastScrollY, isMobileMenuOpen]);
+    window.addEventListener("scroll", controlNavbar, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", controlNavbar);
+    };
+  }, []);
 
   const navLinks = [
     { label: "Home", href: "/" },
@@ -238,7 +204,7 @@ export const Header = () => {
                       <UserCog className="w-4 h-4 text-blue-400 drop-shadow-[0_0_5px_rgba(96,165,250,0.6)]" />
                     ) : (session.user as any).roles?.includes("WRITER") ? (
                       <PenTool className="w-4 h-4 text-accent drop-shadow-[0_0_5px_rgba(var(--color-accent),0.6)]" />
-                    ) : (session.user as any).isPremium ? (
+                    ) : ((session.user as any).isPremium || (session.user as any).roles?.includes("PREMIUM")) ? (
                       <Gem className="w-4 h-4 text-fuchsia-400 drop-shadow-[0_0_5px_rgba(232,121,249,0.6)]" />
                     ) : null}
 
@@ -437,7 +403,7 @@ export const Header = () => {
                       !(session.user as any).roles?.some((r: string) => ["SUPER_ADMIN", "ADMIN"].includes(r)) && (
                         <PenTool className="w-3.5 h-3.5 text-accent shrink-0" />
                       )}
-                    {(session.user as any).isPremium && (
+                    {((session.user as any).isPremium || (session.user as any).roles?.includes("PREMIUM")) && (
                       <Star className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
                     )}
                   </div>

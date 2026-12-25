@@ -1,3 +1,5 @@
+import { escapeHtml } from "@/lib/security";
+
 export const EMAIL_LOGO_URL =
   process.env.EMAIL_LOGO_URL ||
   "https://res.cloudinary.com/cswithbs/image/upload/v1791785820/cswithbs_logo_email.png";
@@ -37,12 +39,16 @@ export function wrapInEmailTemplate({
     ? `${SITE_URL}/unsubscribe?email=${encodeURIComponent(unsubscribeEmail)}`
     : `${SITE_URL}/unsubscribe`;
 
-  const displayName = recipientName?.trim() || (isNewsletter ? "Learner" : "");
+  const displayName = escapeHtml(
+    recipientName?.trim() || (isNewsletter ? "Learner" : ""),
+  );
+  const safeTitle = escapeHtml(title);
+  const safePreheader = preheader ? escapeHtml(preheader) : "";
 
-  // 1. Name Personalization: Replace {{name}} tokens if present
+  // 1. Name Personalization: Replace {{name}} tokens if present (HTML-escaped)
   let processedContent = contentHtml.replace(
     /\{\{\s*name\s*\}\}/gi,
-    displayName || "Learner"
+    displayName || "Learner",
   );
 
   // 2. Industry standard: Ensure all hyperlinks inside the content open in a new browser tab
@@ -65,7 +71,7 @@ export function wrapInEmailTemplate({
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
-  <title>${title}</title>
+  <title>${safeTitle}</title>
   <style>
     body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
     table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
@@ -92,8 +98,8 @@ export function wrapInEmailTemplate({
 </head>
 <body style="margin: 0; padding: 0; background-color: #f4f4f7; color: #1f2937;">
   ${
-    preheader
-      ? `<div style="display: none; max-height: 0px; overflow: hidden; font-size: 1px; line-height: 1px; color: #f4f4f7;">${preheader}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>`
+    safePreheader
+      ? `<div style="display: none; max-height: 0px; overflow: hidden; font-size: 1px; line-height: 1px; color: #f4f4f7;">${safePreheader}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>`
       : ""
   }
   <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #f4f4f7;">

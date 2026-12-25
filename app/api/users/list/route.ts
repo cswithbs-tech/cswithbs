@@ -14,15 +14,22 @@ export async function GET(req: NextRequest) {
 
     await dbConnect();
     
-    // Check if user is Admin, Super Admin, or Writer
     const currentUser = await User.findOne({ email: session.user.email });
-    if (!currentUser || (!currentUser.roles.includes("ADMIN") && !currentUser.roles.includes("SUPER_ADMIN") && !currentUser.roles.includes("WRITER"))) {
+    const isAdminUser =
+      currentUser?.roles?.includes("ADMIN") ||
+      currentUser?.roles?.includes("SUPER_ADMIN");
+    const isWriterUser = currentUser?.roles?.includes("WRITER");
+
+    if (!currentUser || (!isAdminUser && !isWriterUser)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    // Fetch simplified users for mapping dropdowns
+    // Writers only receive safe public display fields (no emails/role maps)
+    const projection = isAdminUser
+      ? "_id name email image roles"
+      : "_id name image";
     const users = await User.find({})
-      .select("_id name email username image roles role")
+      .select(projection)
       .sort({ name: 1 })
       .limit(500)
       .lean();

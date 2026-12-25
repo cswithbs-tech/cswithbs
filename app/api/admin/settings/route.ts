@@ -4,6 +4,7 @@ import Setting from "@/models/Setting";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { revalidatePath, revalidateTag } from "next/cache";
+import { parseProPriceToPaise } from "@/lib/pro-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -85,7 +86,8 @@ function validatePaymentSetting(key: string, value: unknown): string | null {
       if (parsed.protocol !== "https:") {
         return "QR Code URL must use HTTPS.";
       }
-      if (!parsed.hostname.endsWith("cloudinary.com")) {
+      const host = parsed.hostname.toLowerCase();
+      if (host !== "res.cloudinary.com" && !host.endsWith(".cloudinary.com")) {
         return "QR Code URL must be hosted on Cloudinary.";
       }
       return null;
@@ -126,9 +128,9 @@ function validatePaymentSetting(key: string, value: unknown): string | null {
     if (!trimmed || trimmed.length > 20) {
       return "Price label must be 1–20 characters.";
     }
-    const digits = parseInt(trimmed.replace(/[^\d]/g, ""), 10);
-    if (!Number.isFinite(digits) || digits < 1) {
-      return "Price label must include a positive amount.";
+    const paise = parseProPriceToPaise(trimmed);
+    if (paise === null || paise < 100) {
+      return "Price label must be a valid positive INR amount (e.g. ₹199 or ₹199.50).";
     }
     return null;
   }

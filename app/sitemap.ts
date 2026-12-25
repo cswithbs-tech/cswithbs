@@ -7,6 +7,8 @@ import Note from '@/models/Note';
 
 const BASE_URL = 'https://www.cswithbs.com'; // Production URL
 
+export const revalidate = 3600;
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   await dbConnect();
   
@@ -27,8 +29,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }));
 
 
-  // Fetch Courses (Subjects)
-  const subjects = await Subject.find({ status: { $ne: "draft" } }).select('_id slug updatedAt').lean();
+  // Fetch Courses (Subjects) — only published, public courses
+  const subjects = await Subject.find({
+    status: 'published',
+    isRestricted: { $ne: true },
+  }).select('_id slug updatedAt').lean();
   const activeSubjectIds = subjects.map((s: any) => s._id);
 
   const courseEntries: MetadataRoute.Sitemap = subjects.map((subject: any) => ({
@@ -38,9 +43,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.9,
   }));
 
-  // Fetch Lessons (Notes) belonging to non-draft Subjects
+  // Fetch public indexable Lessons (Notes) belonging to published Subjects
   const notes = await Note.find({
     subject: { $in: activeSubjectIds },
+    noindex: { $ne: true },
+    isRestricted: { $ne: true },
     $or: [
       { status: 'published' },
       { status: 'scheduled', scheduledPublishDate: { $lte: new Date() } }

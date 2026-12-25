@@ -97,6 +97,12 @@ async function getCourseData(courseSlug: string) {
     ...chap,
     _id: chap._id.toString(),
     subject: chap.subject.toString(),
+    // Never serialize raw URLs for premium resources into public HTML/RSC payload.
+    resources: Array.isArray(chap.resources)
+      ? chap.resources.map((r: { isPremium?: boolean; url?: string; [key: string]: unknown }) =>
+          r?.isPremium ? { ...r, url: "" } : r,
+        )
+      : [],
     notes: notes
       .filter((n) => n.chapter?.toString() === chap._id.toString())
       .map((n) => ({

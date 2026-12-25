@@ -7,8 +7,18 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { pickAllowedFields } from "@/lib/security";
 import { revalidatePath } from "next/cache";
 
-export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const session = await getServerSession(authOptions);
+    const user = session?.user as any;
+    const roles = Array.isArray(user?.roles) ? user.roles : (user?.roles ? [user.roles] : []);
+    const isStaff = roles.some((r: string) =>
+      ["ADMIN", "SUPER_ADMIN", "WRITER"].includes(String(r).toUpperCase())
+    );
+    if (!session || !isStaff) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
+    }
+
     await dbConnect();
     const { id } = await params;
     const chapter = await Chapter.findById(id).populate("subject", "name slug").lean();
@@ -16,8 +26,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: "Chapter not found" }, { status: 404 });
     }
     return NextResponse.json(chapter);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "Failed to fetch chapter" }, { status: 500 });
   }
 }
 
@@ -26,8 +36,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const session = await getServerSession(authOptions);
     const user = session?.user as any;
     const roles = Array.isArray(user?.roles) ? user.roles : (user?.roles ? [user.roles] : []);
-    const isAuthorized = roles.some((r: string) => 
-      ["ADMIN", "SUPER_ADMIN", "WRITER", "admin", "super_admin", "writer"].includes(r)
+    const isAuthorized = roles.some((r: string) =>
+      ["ADMIN", "SUPER_ADMIN"].includes(String(r).toUpperCase())
     );
     if (!session || !isAuthorized) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
@@ -77,8 +87,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     const session = await getServerSession(authOptions);
     const user = session?.user as any;
     const roles = Array.isArray(user?.roles) ? user.roles : (user?.roles ? [user.roles] : []);
-    const isAuthorized = roles.some((r: string) => 
-      ["ADMIN", "SUPER_ADMIN", "WRITER", "admin", "super_admin", "writer"].includes(r)
+    const isAuthorized = roles.some((r: string) =>
+      ["ADMIN", "SUPER_ADMIN"].includes(String(r).toUpperCase())
     );
     if (!session || !isAuthorized) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 403 });

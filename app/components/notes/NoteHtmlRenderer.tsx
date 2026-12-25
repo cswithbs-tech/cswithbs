@@ -16,7 +16,7 @@ if (typeof window !== "undefined") {
     m.initialize({
       startOnLoad: false,
       theme: "dark",
-      securityLevel: "antiscript",
+      securityLevel: "strict",
       fontFamily: "Inter, system-ui, sans-serif",
     });
   }

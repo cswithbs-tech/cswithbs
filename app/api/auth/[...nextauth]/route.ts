@@ -5,6 +5,7 @@ import User from "@/models/User";
 import Setting from "@/models/Setting";
 import Notification from "@/models/Notification";
 import bcrypt from "bcryptjs";
+import { checkRateLimit } from "@/lib/security";
 
 import GoogleProvider from "next-auth/providers/google";
 import GitHubProvider from "next-auth/providers/github";
@@ -25,11 +26,29 @@ export const authOptions: NextAuthOptions = {
                 email: { label: "Email", type: "text" },
                 password: { label: "Password", type: "password" }
             },
-            async authorize(credentials, req) {
+            async authorize(credentials) {
+                const email =
+                    typeof credentials?.email === "string"
+                        ? credentials.email.trim().toLowerCase()
+                        : "";
+                const password =
+                    typeof credentials?.password === "string"
+                        ? credentials.password
+                        : "";
+
+                if (!email || !password) {
+                    throw new Error("Invalid email or password");
+                }
+
+                const rl = checkRateLimit(`login:${email}`, 10, 15 * 60 * 1000);
+                if (!rl.allowed) {
+                    throw new Error("Too many login attempts. Please try again later.");
+                }
+
                 await dbConnect();
                 
                 // 1. Check Database
-                const user = await User.findOne({ email: credentials?.email });
+                const user = await User.findOne({ email });
                 if (!user) {
                     throw new Error("Invalid email or password");
                 }
@@ -39,7 +58,7 @@ export const authOptions: NextAuthOptions = {
                      throw new Error("Please sign in with your social account");
                 }
 
-                const isValid = await bcrypt.compare(credentials!.password, user.password);
+                const isValid = await bcrypt.compare(password, user.password);
                 if (!isValid) {
                     throw new Error("Invalid email or password");
                 }

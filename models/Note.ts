@@ -87,6 +87,8 @@ const NoteSchema: Schema = new Schema(
   { timestamps: true },
 );
 
+NoteSchema.index({ subject: 1, status: 1, order: 1 });
+
 // Prevent overwrite model error in development
 export default mongoose.models.Note ||
   mongoose.model<INote>("Note", NoteSchema);

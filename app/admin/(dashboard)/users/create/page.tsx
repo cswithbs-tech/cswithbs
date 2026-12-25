@@ -70,8 +70,10 @@ export default function CreateUserPage() {
   };
 
   // Permission UI Check
-  const currentUserRole = (session?.user as any)?.roles;
-  const isSuperAdmin = currentUserRole === "super_admin";
+  const currentUserRoles = (session?.user as { roles?: string[] } | undefined)?.roles;
+  const isSuperAdmin =
+    Array.isArray(currentUserRoles) &&
+    currentUserRoles.some((r) => String(r).toUpperCase() === "SUPER_ADMIN");
 
   return (
     <div className="max-w-2xl mx-auto">

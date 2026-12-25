@@ -3,10 +3,13 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import dbConnect from "@/lib/db";
 import User from "@/models/User";
+import PaymentOrder from "@/models/PaymentOrder";
+import PaymentRequest from "@/models/PaymentRequest";
 import { getSiteSettings } from "@/lib/settings";
 import {
-  getProAmountInPaise,
+  getRazorpayMode,
   parseProPaymentConfig,
+  parseProPriceToPaise,
 } from "@/lib/pro-settings";
 
 export const dynamic = "force-dynamic";
@@ -46,6 +49,14 @@ export async function POST() {
       );
     }
 
+    const amountPaise = parseProPriceToPaise(config.priceLabel);
+    if (amountPaise === null || amountPaise < 100) {
+      return NextResponse.json(
+        { error: "Configured PRO price is invalid. Please contact support." },
+        { status: 500 },
+      );
+    }
+
     await dbConnect();
     const dbUser = await User.findById(sessionUser.id)
       .select("isPremium roles email name")
@@ -63,7 +74,36 @@ export async function POST() {
       );
     }
 
-    const amountPaise = getProAmountInPaise(config.priceLabel);
+    const pendingManual = await PaymentRequest.findOne({
+      user: sessionUser.id,
+      status: "pending",
+    })
+      .select("_id")
+      .lean();
+    if (pendingManual) {
+      return NextResponse.json(
+        {
+          error:
+            "You already have a pending UPI payment under review. Please wait for verification before starting another payment.",
+        },
+        { status: 409 },
+      );
+    }
+
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
+    const recentOrders = await PaymentOrder.countDocuments({
+      user: sessionUser.id,
+      createdAt: { $gte: tenMinutesAgo },
+    });
+    if (recentOrders >= 5) {
+      return NextResponse.json(
+        {
+          error: "Too many checkout attempts. Please wait a few minutes and try again.",
+        },
+        { status: 429 },
+      );
+    }
+
     const receipt = `pro_${sessionUser.id.slice(-8)}_${Date.now()}`.slice(0, 40);
     const authHeader = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
 
@@ -78,7 +118,7 @@ export async function POST() {
         currency: "INR",
         receipt,
         notes: {
-          userId: sessionUser.id,
+          userId: String(sessionUser.id),
           email: dbUser.email || sessionUser.email || "",
           plan: "CSwithBS Lifetime PRO",
         },
@@ -87,7 +127,7 @@ export async function POST() {
 
     const rzpData = await rzpRes.json();
     if (!rzpRes.ok || !rzpData?.id) {
-      console.error("Razorpay order creation failed:", rzpData);
+      console.error("Razorpay order creation failed:", rzpData?.error?.code || rzpRes.status);
       return NextResponse.json(
         {
           error:
@@ -97,6 +137,17 @@ export async function POST() {
         { status: 502 },
       );
     }
+
+    const mode = getRazorpayMode(keyId);
+    await PaymentOrder.create({
+      orderId: rzpData.id,
+      user: sessionUser.id,
+      expectedAmountPaise: Number(rzpData.amount),
+      amountLabel: config.priceLabel,
+      currency: String(rzpData.currency || "INR").toUpperCase(),
+      mode,
+      status: "created",
+    });
 
     return NextResponse.json({
       orderId: rzpData.id,

@@ -1,3 +1,5 @@
+import sanitizeHtml from "sanitize-html";
+
 /**
  * Shared security, input sanitization, rate-limiting, and field-whitelisting helpers.
  */
@@ -9,7 +11,35 @@ const MAX_RATE_LIMIT_ENTRIES = 5000;
  * Escapes special RegExp metacharacters so user strings are safe inside RegExp / MongoDB $regex.
  */
 export function escapeRegex(input: string): string {
-  return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Escapes HTML special characters for safe interpolation in email/HTML templates.
+ */
+export function escapeHtml(input: unknown): string {
+  return String(input ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Validates that a user-provided URL uses a safe scheme (https:, http:, or relative / path).
+ */
+export function isSafeUrl(url: unknown): boolean {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -17,11 +47,14 @@ export function escapeRegex(input: string): string {
  */
 export function pickAllowedFields<T extends Record<string, unknown>>(
   source: Record<string, unknown>,
-  allowedFields: readonly string[]
+  allowedFields: readonly string[],
 ): Partial<T> {
   const result: Record<string, unknown> = {};
   for (const key of allowedFields) {
-    if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined) {
+    if (
+      Object.prototype.hasOwnProperty.call(source, key) &&
+      source[key] !== undefined
+    ) {
       result[key] = source[key];
     }
   }
@@ -32,13 +65,13 @@ export function pickAllowedFields<T extends Record<string, unknown>>(
  * Extracts the client IP address from standard proxy / Vercel / Cloudflare headers.
  */
 export function getClientIp(request: Request): string {
-  const cfIp = request.headers.get('cf-connecting-ip');
+  const cfIp = request.headers.get("cf-connecting-ip");
   if (cfIp) return cfIp.trim();
-  const realIp = request.headers.get('x-real-ip');
+  const realIp = request.headers.get("x-real-ip");
   if (realIp) return realIp.trim();
-  const forwardedFor = request.headers.get('x-forwarded-for');
-  if (forwardedFor) return forwardedFor.split(',')[0].trim();
-  return '127.0.0.1';
+  const forwardedFor = request.headers.get("x-forwarded-for");
+  if (forwardedFor) return forwardedFor.split(",")[0].trim();
+  return "127.0.0.1";
 }
 
 /**
@@ -48,11 +81,10 @@ export function getClientIp(request: Request): string {
 export function checkRateLimit(
   key: string,
   maxRequests: number,
-  windowMs: number
+  windowMs: number,
 ): { allowed: boolean; remaining: number; retryAfterSeconds: number } {
   const now = Date.now();
 
-  // Opportunistic pruning when map grows large
   if (rateLimitStore.size > MAX_RATE_LIMIT_ENTRIES) {
     for (const [k, entry] of rateLimitStore.entries()) {
       if (entry.resetAt <= now) {
@@ -88,15 +120,184 @@ export function checkRateLimit(
 }
 
 /**
- * Strips high-risk active XSS vectors (<script>, <object>, <embed>, inline on* handlers, javascript: URIs)
- * while preserving rich article HTML such as KaTeX, Mermaid diagrams, and YouTube iframes.
+ * Validates file signatures (magic bytes) for images and PDFs.
+ * Never trusts client-provided MIME type or filename extension alone.
+ */
+export function isValidUploadMagicBytes(buf: Buffer, mimeType: string): boolean {
+  if (buf.length < 12) return false;
+
+  if (mimeType === "application/pdf") {
+    return (
+      buf[0] === 0x25 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x44 &&
+      buf[3] === 0x46 &&
+      buf[4] === 0x2d
+    ); // %PDF-
+  }
+
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+  // PNG: 89 50 4E 47
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47
+  ) {
+    return true;
+  }
+  // GIF: GIF87a / GIF89a
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) {
+    return true;
+  }
+  // WEBP: RIFF....WEBP
+  if (
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
+  ) {
+    return true;
+  }
+  // AVIF / HEIF: ....ftyp + valid image brand
+  if (
+    buf[4] === 0x66 &&
+    buf[5] === 0x74 &&
+    buf[6] === 0x79 &&
+    buf[7] === 0x70
+  ) {
+    const brand = buf.subarray(8, 12).toString("ascii").toLowerCase();
+    return [
+      "avif",
+      "avis",
+      "heic",
+      "heix",
+      "hevc",
+      "hevx",
+      "mif1",
+      "msf1",
+    ].includes(brand);
+  }
+  return false;
+}
+
+/**
+ * Strict allowlist HTML sanitizer built on `sanitize-html`.
+ * Preserves legitimate TipTap educational content (tables, code blocks, images,
+ * KaTeX/math spans, formatting, and YouTube embeds) while eliminating XSS vectors.
  */
 export function sanitizeHtmlContent(html: string): string {
-  if (!html) return '';
-  return html
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-    .replace(/<(object|embed|applet|base|meta)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(object|embed|applet|base|meta)\b[^>]*\/?>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|src|action|formaction)\s*=\s*(["'])\s*(?:javascript|vbscript|data:text\/html):[\s\S]*?\2/gi, '$1=$2#$2');
+  if (!html || typeof html !== "string") return "";
+
+  return sanitizeHtml(html, {
+    allowedTags: sanitizeHtml.defaults.allowedTags.concat([
+      "h1",
+      "h2",
+      "h3",
+      "h4",
+      "h5",
+      "h6",
+      "img",
+      "figure",
+      "figcaption",
+      "span",
+      "div",
+      "pre",
+      "code",
+      "u",
+      "s",
+      "del",
+      "ins",
+      "sub",
+      "sup",
+      "mark",
+      "hr",
+      "br",
+      "table",
+      "thead",
+      "tbody",
+      "tfoot",
+      "tr",
+      "th",
+      "td",
+      "colgroup",
+      "col",
+      "iframe",
+      "input",
+      "label",
+    ]),
+    allowedAttributes: {
+      ...sanitizeHtml.defaults.allowedAttributes,
+      "*": ["class", "style", "id", "data-*", "dir", "aria-label"],
+      a: ["href", "name", "target", "rel"],
+      img: ["src", "srcset", "alt", "title", "width", "height", "loading"],
+      iframe: [
+        "src",
+        "width",
+        "height",
+        "frameborder",
+        "allow",
+        "allowfullscreen",
+        "title",
+        "loading",
+      ],
+      th: ["colspan", "rowspan", "scope", "align"],
+      td: ["colspan", "rowspan", "align"],
+      input: ["type", "checked", "disabled"],
+      code: ["class"],
+      pre: ["class"],
+      div: ["class", "style", "data-*"],
+      span: ["class", "style", "data-*"],
+    },
+    allowedSchemes: ["http", "https", "mailto"],
+    allowedSchemesByTag: {
+      img: ["http", "https"],
+      iframe: ["https"],
+    },
+    allowedIframeHostnames: [
+      "www.youtube.com",
+      "youtube.com",
+      "www.youtube-nocookie.com",
+      "player.vimeo.com",
+    ],
+    allowedStyles: {
+      "*": {
+        color: [/^#[0-9a-fA-F]{3,8}$/, /^rgb\(/, /^rgba\(/, /^var\(--[a-zA-Z0-9-]+\)$/],
+        "background-color": [
+          /^#[0-9a-fA-F]{3,8}$/,
+          /^rgb\(/,
+          /^rgba\(/,
+          /^var\(--[a-zA-Z0-9-]+\)$/,
+        ],
+        "text-align": [/^(left|right|center|justify)$/],
+        "font-weight": [/^[0-9]+$/, /^(bold|normal|lighter|bolder)$/],
+        "font-style": [/^(italic|normal|oblique)$/],
+        "text-decoration": [/^(underline|line-through|none)$/],
+      },
+    },
+    transformTags: {
+      a: (tagName, attribs) => ({
+        tagName,
+        attribs: {
+          ...attribs,
+          ...(attribs.target === "_blank"
+            ? { rel: "noopener noreferrer" }
+            : {}),
+        },
+      }),
+      input: (tagName, attribs) => ({
+        tagName,
+        attribs:
+          attribs.type === "checkbox"
+            ? { type: "checkbox", ...(attribs.checked !== undefined ? { checked: "" } : {}), disabled: "" }
+            : { type: "hidden" },
+      }),
+    },
+    disallowedTagsMode: "discard",
+  });
 }

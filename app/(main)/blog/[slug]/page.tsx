@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { Container } from "@/app/components/ui/Container";
 import Image from "next/image";
 import { TableOfContents } from "@/app/components/TableOfContents";
@@ -51,6 +52,19 @@ export async function generateMetadata({
     };
   }
 
+  const isScheduledLive =
+    post.status === "scheduled" &&
+    post.scheduledPublishDate &&
+    new Date(post.scheduledPublishDate) <= new Date();
+  const isLive = post.status === "published" || isScheduledLive;
+  if (!isLive) {
+    return {
+      title: "Private Draft",
+      description: "This article is not publicly available.",
+      robots: { index: false, follow: false },
+    };
+  }
+
   const title = post.seoTitle || post.title;
   const description = post.seoDescription || post.excerpt || post.title;
   const image = post.ogImage || post.image;
@@ -96,18 +110,18 @@ export async function generateMetadata({
   };
 }
 
-// Fetch post by slug
-async function getPost(slug: string) {
+// Fetch post by slug (memoized per request so generateMetadata + page share 1 DB query)
+const getPost = cache(async (slug: string) => {
   await dbConnect();
   const post = await Post.findOne({ slug })
     .populate(
       "author",
       "name image roles bio articleSignature title socialLinks",
-    ) // Populate author details incl. socialLinks
-    .populate("category", "name slug") // Populate category details
+    )
+    .populate("category", "name slug")
     .lean();
   return post;
-}
+});
 
 // Fetch related posts (simple logic: same category, different ID)
 async function getRelatedPosts(category: any, currentId: any) {

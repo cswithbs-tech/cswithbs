@@ -8,6 +8,8 @@ import Notification from '@/models/Notification';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import { revalidatePath } from 'next/cache';
+import { escapeRegex, pickAllowedFields } from '@/lib/security';
+import { isAdmin, isStaff } from '@/lib/authz';
 
 // GET - list notes (writers see only their own, admins see all)
 export async function GET(request: Request) {
@@ -17,8 +19,10 @@ export async function GET(request: Request) {
         if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
         const { searchParams } = new URL(request.url);
-        const page = Number(searchParams.get('page') || 1);
-        const limit = Number(searchParams.get('limit') || 10);
+        const rawPage = Number.parseInt(searchParams.get('page') || '1', 10);
+        const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
+        const rawLimit = Number.parseInt(searchParams.get('limit') || '10', 10);
+        const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 100) : 10;
         const query = searchParams.get('query') || '';
         const subject = searchParams.get('subject') || '';
         const skip = (page - 1) * limit;
@@ -27,9 +31,7 @@ export async function GET(request: Request) {
 
         const dbQuery: any = {};
 
-        const isSuperOrAdmin = user?.roles?.some((r: string) =>
-            ['ADMIN', 'SUPER_ADMIN'].includes(r)
-        );
+        const isSuperOrAdmin = isAdmin(user);
 
         // Writers can only see their own notes
         if (!isSuperOrAdmin) {
@@ -37,7 +39,7 @@ export async function GET(request: Request) {
         }
 
         if (query) {
-            const searchRegex = new RegExp(query, 'i');
+            const searchRegex = new RegExp(escapeRegex(query.slice(0, 100)), 'i');
             dbQuery.$and = dbQuery.$and || [];
             dbQuery.$and.push({
                 $or: [{ title: searchRegex }, { tags: searchRegex }],
@@ -87,11 +89,34 @@ export async function POST(request: Request) {
         const session = await getServerSession(authOptions);
         const user = session?.user as any;
 
-        if (!session || !user?.roles?.some((r: string) => ['ADMIN', 'SUPER_ADMIN', 'WRITER'].includes(r))) {
+        if (!session || !isStaff(user)) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
         }
 
-        const body = await request.json();
+        const rawBody = await request.json();
+        const isSuperOrAdmin = isAdmin(user);
+        const allowedCreateFields = isSuperOrAdmin
+            ? ([
+                'title', 'slug', 'excerpt', 'content', 'contentJson',
+                'subject', 'chapter', 'order', 'language', 'image',
+                'tags', 'featured', 'status', 'scheduledPublishDate',
+                'isFreePreview', 'isRestricted', 'resources', 'author',
+                'seoTitle', 'seoDescription', 'canonicalUrl', 'ogImage', 'noindex',
+            ] as const)
+            : ([
+                'title', 'slug', 'excerpt', 'content', 'contentJson',
+                'subject', 'chapter', 'order', 'language', 'image',
+                'tags', 'resources',
+                'seoTitle', 'seoDescription', 'canonicalUrl', 'ogImage', 'noindex',
+            ] as const);
+        const body = pickAllowedFields<Record<string, any>>(rawBody, allowedCreateFields);
+
+        if (!isSuperOrAdmin) {
+            // Writers cannot bypass admin review or modify paywall/restriction flags
+            const requestedStatus = String(rawBody?.status || 'draft');
+            body.status = requestedStatus === 'pending_approval' ? 'pending_approval' : 'draft';
+        }
+
         if (!body.title || !body.slug || !body.subject) {
             return NextResponse.json({ error: 'Title, Slug, and Subject are required.' }, { status: 400 });
         }
@@ -121,7 +146,6 @@ export async function POST(request: Request) {
         await dbConnect();
 
         // Allow admins to assign authors
-        const isSuperOrAdmin = user?.roles?.some((r: string) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
         const authorId = (isSuperOrAdmin && body.author) ? body.author : user.id;
 
         const note = await Note.create({ ...body, author: authorId, readTime: readTimeVal });

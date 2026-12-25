@@ -33,6 +33,8 @@ import {
 import {
   buildWhatsappPaymentUrl,
   getPaymentReferenceCode,
+  hasActiveProAccess,
+  parseProAmountForUpi,
   type ProPaymentConfig,
 } from "@/lib/pro-settings";
 import { useToast } from "@/app/context/ToastContext";
@@ -119,11 +121,6 @@ function loadRazorpayCheckoutScript(): Promise<boolean> {
   });
 }
 
-function extractNumericAmount(priceLabel: string): string {
-  const digits = priceLabel.replace(/[^\d]/g, "");
-  return digits || "199";
-}
-
 const FREE_FEATURES = [
   { label: "All free course lessons & tutorials", included: true },
   { label: "Technical blog posts & study guides", included: true },
@@ -176,8 +173,10 @@ export function PricingClient({
   const [upgradedNow, setUpgradedNow] = useState(false);
   const isAlreadyPro =
     upgradedNow ||
-    Boolean(user?.isPremium) ||
-    (Array.isArray(user?.roles) && user.roles.includes("PREMIUM"));
+    hasActiveProAccess({
+      isPremium: user?.isPremium,
+      roles: user?.roles,
+    });
 
   const whatsappUrl = buildWhatsappPaymentUrl(config, user?.email, user?.name);
 
@@ -247,11 +246,12 @@ export function PricingClient({
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [upiModalOpen, setUpiModalOpen] = useState(false);
 
-  const numericAmount = extractNumericAmount(config.priceLabel);
+  const numericAmount = parseProAmountForUpi(config.priceLabel);
   const referenceCode = getPaymentReferenceCode(user?.id);
-  const upiDeepLink = config.upiId
-    ? `upi://pay?pa=${encodeURIComponent(config.upiId)}&pn=${encodeURIComponent("CSwithBS")}&am=${encodeURIComponent(numericAmount)}&cu=INR&tn=${encodeURIComponent(referenceCode)}`
-    : null;
+  const upiDeepLink =
+    config.upiId && numericAmount
+      ? `upi://pay?pa=${encodeURIComponent(config.upiId)}&pn=${encodeURIComponent("CSwithBS")}&am=${encodeURIComponent(numericAmount)}&cu=INR&tn=${encodeURIComponent(referenceCode)}`
+      : null;
 
   useEffect(() => {
     if (!isLoggedIn || isAlreadyPro) return;
@@ -300,6 +300,10 @@ export function PricingClient({
   const handleRazorpayCheckout = async () => {
     if (!isLoggedIn) {
       router.push("/login?callbackUrl=/pricing");
+      return;
+    }
+    if (latestRequest?.status === "pending") {
+      showToast("Your previous payment is currently under review. Please wait for verification.", "info");
       return;
     }
 
@@ -395,6 +399,10 @@ export function PricingClient({
     }
     if (!isLoggedIn) {
       router.push("/login?callbackUrl=/pricing");
+      return;
+    }
+    if (latestRequest?.status === "pending") {
+      showToast("Your previous payment is currently under review. Please wait for verification.", "info");
       return;
     }
     if (isRazorpayOnly) {
@@ -617,7 +625,7 @@ export function PricingClient({
                       <Minus className="w-3 h-3" />
                     </span>
                   )}
-                  <span className={item.included ? "" : "line-through/40"}>
+                  <span className={item.included ? "" : "opacity-70"}>
                     {item.label}
                   </span>
                 </li>
@@ -994,7 +1002,7 @@ export function PricingClient({
                       <button
                         type="button"
                         onClick={handleRazorpayCheckout}
-                        disabled={launchingRazorpay || !isLoggedIn}
+                        disabled={launchingRazorpay || !isLoggedIn || latestRequest?.status === "pending"}
                         className="w-full py-3.5 px-6 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm active:scale-[0.99] disabled:opacity-50 transition-all shadow-lg shadow-blue-600/20 flex items-center justify-center gap-2.5 cursor-pointer"
                       >
                         {launchingRazorpay ? (
@@ -1010,7 +1018,7 @@ export function PricingClient({
                           </>
                         )}
                       </button>
-                    ) : (
+                    ) : isLoggedIn && latestRequest?.status !== "pending" ? (
                       <a
                         href={config.razorpayUrl}
                         target="_blank"
@@ -1021,6 +1029,22 @@ export function PricingClient({
                         <span>Pay {config.priceLabel} with Razorpay</span>
                         <ExternalLink className="w-3.5 h-3.5 opacity-80" />
                       </a>
+                    ) : (
+                      <Link
+                        href={isLoggedIn ? "/pricing" : "/login?callbackUrl=/pricing"}
+                        className={`w-full py-3.5 px-6 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2.5 ${
+                          isLoggedIn
+                            ? "bg-zinc-800 text-zinc-400 pointer-events-none"
+                            : "bg-accent text-black light:text-accent-foreground hover:opacity-90"
+                        }`}
+                      >
+                        <LogIn className="w-4 h-4" />
+                        <span>
+                          {isLoggedIn
+                            ? "Payment Under Review"
+                            : "Sign In to Pay with Razorpay"}
+                        </span>
+                      </Link>
                     )}
                     <p className="text-[11px] text-center text-zinc-500 light:text-muted">
                       256-bit encrypted · Opens Razorpay&apos;s official checkout

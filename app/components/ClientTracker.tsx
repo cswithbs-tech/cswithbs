@@ -30,29 +30,41 @@ export default function ClientTracker() {
 
     const url = `${pathname}${searchParams.toString() ? `?${searchParams.toString()}` : ""}`;
 
-    // 2. Throttle duplicate hits for the same URL in the same session (2 minutes cooldown)
+    // 2. Throttle duplicate hits for the same URL in the same session (30 minutes cooldown to cut Fluid CPU)
     try {
       const cacheKey = `cswithbs_trk_${url}`;
       const lastTracked = sessionStorage.getItem(cacheKey);
       const now = Date.now();
-      if (lastTracked && now - parseInt(lastTracked, 10) < 120000) {
+      if (lastTracked && now - parseInt(lastTracked, 10) < 30 * 60 * 1000) {
         return;
       }
       sessionStorage.setItem(cacheKey, now.toString());
-    } catch (e) {
+    } catch {
       // Ignore storage errors in private browsing
     }
 
+    // Skip obvious automated headless browsers client-side too
+    if (typeof navigator !== "undefined" && navigator.webdriver) {
+      return;
+    }
+
     // 3. Send lightweight hit to API
-    fetch("/api/track", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        path: url,
-        referrer: document.referrer,
-        visitorId: visitorId,
-      }),
-    }).catch(() => {});
+    const payload = JSON.stringify({
+      path: url,
+      referrer: document.referrer,
+      visitorId: visitorId,
+    });
+    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+      const blob = new Blob([payload], { type: "application/json" });
+      navigator.sendBeacon("/api/track", blob);
+    } else {
+      fetch("/api/track", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+        keepalive: true,
+      }).catch(() => {});
+    }
   }, [pathname, searchParams]);
 
   return null;

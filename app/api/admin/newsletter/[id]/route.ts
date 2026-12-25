@@ -3,6 +3,8 @@ import dbConnect from "@/lib/db";
 import Newsletter from "@/models/Newsletter";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { pickAllowedFields } from "@/lib/security";
+import { isSuperAdmin } from "@/lib/authz";
 
 export async function GET(
   req: Request,
@@ -44,22 +46,24 @@ export async function PATCH(
 ) {
   try {
     const session = await getServerSession(authOptions);
-    const userRoles = (session?.user as any)?.roles || [];
-    const hasSuperAdminRole = Array.isArray(userRoles)
-      ? userRoles.some((r) => ["SUPER_ADMIN", "super_admin"].includes(r))
-      : userRoles === "super_admin";
-    if (!session || !hasSuperAdminRole) {
+    if (!session || !isSuperAdmin(session.user as { roles?: unknown; role?: unknown })) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
     const { id } = await params;
-    const body = await req.json();
+    const rawBody = await req.json();
+    const safeUpdate = pickAllowedFields<Record<string, unknown>>(rawBody, [
+      "subject",
+      "content",
+      "targetAudience",
+      "scheduledFor",
+    ]);
 
     await dbConnect();
 
     const newsletter = await Newsletter.findByIdAndUpdate(
       id,
-      { ...body },
+      safeUpdate,
       { new: true },
     );
 

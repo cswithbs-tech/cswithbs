@@ -6,17 +6,10 @@ import '@/models/User';
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 
-function isModerator(session: any): boolean {
-  if (!session?.user) return false;
-  const user = session.user as any;
-  const roles: string[] = Array.isArray(user.roles)
-    ? user.roles
-    : user.role
-    ? [user.role]
-    : [];
-  return roles.some((r) =>
-    ['ADMIN', 'SUPER_ADMIN', 'EDITOR', 'WRITER'].includes(String(r).toUpperCase())
-  );
+import { isAdmin } from "@/lib/authz";
+
+function isModerator(session: { user?: unknown } | null): boolean {
+  return isAdmin(session?.user as { roles?: unknown; role?: unknown } | undefined);
 }
 
 export async function GET() {

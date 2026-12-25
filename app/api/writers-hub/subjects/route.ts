@@ -5,17 +5,25 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import Notification from '@/models/Notification';
 import { revalidatePath } from 'next/cache';
+import { pickAllowedFields } from '@/lib/security';
 
-// GET - list all subjects
+// GET - list subjects (staff see all; public callers see published only)
 export async function GET() {
     try {
+        const session = await getServerSession(authOptions);
+        const user = session?.user as { roles?: string[] } | undefined;
+        const isStaff = Array.isArray(user?.roles) && user.roles.some((r) =>
+            ['ADMIN', 'SUPER_ADMIN', 'WRITER'].includes(String(r).toUpperCase())
+        );
+
         await dbConnect();
-        const subjects = await Subject.find().sort({ name: 1 }).lean();
+        const filter = isStaff ? {} : { status: 'published' };
+        const subjects = await Subject.find(filter).sort({ name: 1 }).lean();
         return NextResponse.json(
             subjects.map((s: any) => ({ ...s, _id: s._id.toString() }))
         );
-    } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch {
+        return NextResponse.json({ error: 'Failed to fetch subjects' }, { status: 500 });
     }
 }
 
@@ -33,7 +41,12 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Only admins can create subjects.' }, { status: 403 });
         }
 
-        const body = await request.json();
+        const rawBody = await request.json();
+        const body = pickAllowedFields<Record<string, any>>(rawBody, [
+            'name', 'slug', 'description', 'icon', 'color', 'coverImage',
+            'level', 'status', 'order', 'isRestricted', 'isVisible', 'category',
+            'seoTitle', 'seoDescription',
+        ]);
         if (!body.name) {
             return NextResponse.json({ error: 'Subject name is required.' }, { status: 400 });
         }

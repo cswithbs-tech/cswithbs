@@ -75,17 +75,38 @@ export function buildWhatsappPaymentUrl(
   return `https://wa.me/${digitsOnly}?text=${encodeURIComponent(lines.join("\n"))}`;
 }
 
+const STRICT_INR_LABEL_REGEX = /^\s*(?:₹|INR\s*)?(\d+(?:\.\d{1,2})?)\s*$/i;
+
 /**
- * Extracts integer INR amount from priceLabel (e.g., "₹199" -> 19900 paise).
- * Falls back to 19900 paise (₹199) if label has no valid positive number.
+ * Strictly parses a price label such as "₹199", "INR 199", or "199.50"
+ * into integer paise. Returns null if the string is ambiguous or invalid
+ * (preventing bugs like "₹199.50" -> 19950 INR or "₹199 (was ₹499)" -> 199499 INR).
+ */
+export function parseProPriceToPaise(priceLabel: string): number | null {
+  if (typeof priceLabel !== "string") return null;
+  const cleaned = priceLabel.replace(/,/g, "").trim();
+  const match = cleaned.match(STRICT_INR_LABEL_REGEX);
+  if (!match) return null;
+  const inr = Number(match[1]);
+  if (!Number.isFinite(inr) || inr < 1) return null;
+  return Math.round(inr * 100);
+}
+
+/**
+ * Extracts exact INR numeric string (e.g. "199" or "199.50") for UPI deep links.
+ */
+export function parseProAmountForUpi(priceLabel: string): string | null {
+  const paise = parseProPriceToPaise(priceLabel);
+  if (paise === null) return null;
+  return paise % 100 === 0 ? String(paise / 100) : (paise / 100).toFixed(2);
+}
+
+/**
+ * Extracts integer INR amount in paise from priceLabel (e.g., "₹199" -> 19900 paise).
+ * Falls back to 19900 paise (₹199) only if label cannot be parsed.
  */
 export function getProAmountInPaise(priceLabel: string): number {
-  const digits = priceLabel.replace(/[^\d]/g, "");
-  const inr = parseInt(digits, 10);
-  if (!Number.isFinite(inr) || inr < 1) {
-    return 199 * 100;
-  }
-  return inr * 100;
+  return parseProPriceToPaise(priceLabel) ?? 199 * 100;
 }
 
 export function isRazorpayApiConfigured(): boolean {
@@ -93,6 +114,10 @@ export function isRazorpayApiConfigured(): boolean {
     process.env.RAZORPAY_KEY_ID?.trim() &&
       process.env.RAZORPAY_KEY_SECRET?.trim(),
   );
+}
+
+export function getRazorpayMode(keyId?: string | null): "test" | "live" {
+  return String(keyId || "").startsWith("rzp_live_") ? "live" : "test";
 }
 
 /**
@@ -103,4 +128,50 @@ export function getPaymentReferenceCode(userId?: string | null): string {
   const cleaned = String(userId || "").replace(/[^a-zA-Z0-9]/g, "");
   if (!cleaned) return "CSWBS-PRO";
   return `CSWBS-${cleaned.slice(-6).toUpperCase()}`;
+}
+
+export interface ProAccessUserLike {
+  isPremium?: boolean | null;
+  roles?: string[] | null;
+  premiumExpiryDate?: Date | string | null;
+}
+
+const PRIVILEGED_ROLES = new Set(["ADMIN", "SUPER_ADMIN", "WRITER"]);
+
+export function hasActiveProAccess(user?: ProAccessUserLike | null): boolean {
+  if (!user) return false;
+  const roles = Array.isArray(user.roles)
+    ? user.roles.map((r) => String(r).toUpperCase())
+    : [];
+  if (roles.some((r) => PRIVILEGED_ROLES.has(r))) return true;
+
+  const flaggedPro = Boolean(user.isPremium) || roles.includes("PREMIUM");
+  if (!flaggedPro) return false;
+
+  if (user.premiumExpiryDate) {
+    const expiry = new Date(user.premiumExpiryDate);
+    if (!Number.isNaN(expiry.getTime()) && expiry.getTime() <= Date.now()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export interface ResourceItemLike {
+  url?: string;
+  isPremium?: boolean;
+  [key: string]: unknown;
+}
+
+/**
+ * Strips raw URLs from premium resources whenever the viewer is not entitled to PRO.
+ */
+export function sanitizeResourcesForViewer<T extends ResourceItemLike>(
+  resources: T[] | undefined | null,
+  canAccessPremium: boolean,
+): T[] {
+  if (!Array.isArray(resources)) return [];
+  return resources.map((r) =>
+    r?.isPremium && !canAccessPremium ? { ...r, url: "" } : r,
+  );
 }
