@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Post from '@/models/Post';
@@ -11,20 +12,23 @@ export async function GET(request: Request) {
     }
 
     try {
-        const { searchParams } = new URL(request.url);
-        const key = searchParams.get('key');
-
         // SECURITY CHECK
         // CRON_SECRET must be explicitly configured in environment variables
-        const CRON_SECRET = process.env.CRON_SECRET;
+        const CRON_SECRET = process.env.CRON_SECRET?.trim();
         if (!CRON_SECRET) {
             return NextResponse.json({ error: 'Cron secret not configured' }, { status: 503 });
         }
 
         const authHeader = request.headers.get('authorization');
-        const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+        const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
-        if (key !== CRON_SECRET && bearerToken !== CRON_SECRET) {
+        const tokenBuf = Buffer.from(bearerToken, 'utf8');
+        const secretBuf = Buffer.from(CRON_SECRET, 'utf8');
+        const authorized =
+            tokenBuf.length === secretBuf.length &&
+            crypto.timingSafeEqual(tokenBuf, secretBuf);
+
+        if (!authorized) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
 

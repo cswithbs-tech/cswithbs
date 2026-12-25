@@ -22,7 +22,6 @@ const PaymentRequestSchema = new Schema<IPaymentRequest>(
       type: Schema.Types.ObjectId,
       ref: "User",
       required: true,
-      index: true,
     },
     method: {
       type: String,
@@ -84,6 +83,13 @@ const PaymentRequestSchema = new Schema<IPaymentRequest>(
 );
 
 PaymentRequestSchema.index({ user: 1, createdAt: -1 });
+PaymentRequestSchema.index(
+  { user: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: "pending" },
+  },
+);
 
 const PaymentRequest =
   mongoose.models.PaymentRequest ||

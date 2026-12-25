@@ -12,7 +12,7 @@ export async function GET() {
     const activePoster = await Poster.findOne({ isActive: true }).sort({ createdAt: -1 }).lean();
     
     if (!activePoster) {
-      return NextResponse.json({ message: 'No active posters' }, { status: 404 });
+      return NextResponse.json(null, { status: 200 });
     }
 
     return NextResponse.json(activePoster);

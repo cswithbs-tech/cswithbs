@@ -7,6 +7,7 @@ import { Button } from "../../components/ui/Button";
 import { Container } from "../../components/ui/Container";
 import GlobalLoading from "@/app/loading";
 import { useToast } from "@/app/context/ToastContext";
+import { hasActiveProAccess } from "@/lib/pro-settings";
 import { BookOpen, Settings, LogOut, CheckCircle2, Crown, PenTool, Star, Camera, Info, UserCog, Edit3, BarChart } from "lucide-react";
 
 export default function ProfilePage() {
@@ -325,7 +326,7 @@ export default function ProfilePage() {
                {(session.user as any).roles?.includes("WRITER") && !(session.user as any).roles?.some((r: string) => ["SUPER_ADMIN", "ADMIN"].includes(r)) && (
                  <PenTool className="w-5 h-5 text-accent drop-shadow-[0_0_5px_rgba(var(--color-accent),0.6)]" />
                )}
-               {(session.user as any).isPremium && (
+               {hasActiveProAccess(session.user as { isPremium?: boolean; roles?: string[]; premiumExpiryDate?: string | null }) && (
                  <Star className="w-5 h-5 text-yellow-400 drop-shadow-[0_0_5px_rgba(250,204,21,0.6)]" />
                )}
              </h2>

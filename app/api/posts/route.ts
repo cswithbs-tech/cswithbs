@@ -78,8 +78,31 @@ export async function POST(request: Request) {
         ? `${Math.ceil(words / 200)} min read`
         : '1 min read';
 
+    const isPrivilegedAuthor = Boolean(user.roles?.includes('SUPER_ADMIN') || user.roles?.includes('ADMIN'));
+    const allowedPostFields = isPrivilegedAuthor
+        ? [
+            'title', 'slug', 'excerpt', 'content', 'contentJson',
+            'category', 'image', 'tags', 'featured', 'status',
+            'scheduledPublishDate', 'seoTitle', 'seoDescription',
+            'canonicalUrl', 'ogImage', 'noindex', 'isRestricted', 'isFreePreview',
+        ]
+        : [
+            'title', 'slug', 'excerpt', 'content', 'contentJson',
+            'category', 'image', 'tags', 'status', 'scheduledPublishDate',
+            'seoTitle', 'seoDescription', 'canonicalUrl', 'ogImage', 'noindex',
+        ];
+    const safePostData: Record<string, unknown> = {};
+    for (const key of allowedPostFields) {
+        if (body[key] !== undefined) {
+            safePostData[key] = body[key];
+        }
+    }
+    if (!isPrivilegedAuthor && safePostData.status === 'published') {
+        safePostData.status = 'pending_approval';
+    }
+
     const newPost = await Post.create({
-        ...body,
+        ...safePostData,
         author: authorId,
         readTime: readTimeVal
     });

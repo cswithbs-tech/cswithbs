@@ -11,15 +11,11 @@ const XIcon = ({ className = "w-4.5 h-4.5" }: { className?: string }) => (
 );
 
 export const Footer = async () => {
-  let siteTitle = "CSwithBS";
   let siteTagline =
     "An academic platform dedicated to clear thinking, research, and computer science education.";
   const socialOverrides: Record<string, string> = {};
 
   const config = await getSiteSettings();
-  if (typeof config.site_title === "string" && config.site_title && config.site_title !== "CSWITHBS") {
-    siteTitle = config.site_title;
-  }
   if (typeof config.site_tagline === "string" && config.site_tagline) {
     siteTagline = config.site_tagline;
   }

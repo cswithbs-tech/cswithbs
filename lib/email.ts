@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { escapeHtml } from "@/lib/security";
 import {
   wrapInEmailTemplate,
   EMAIL_LOGO_URL,
@@ -278,6 +279,11 @@ export async function sendContactFormEmails({
   message: string;
 }) {
   const fullName = `${firstName} ${lastName}`.trim();
+  const safeFirstName = escapeHtml(firstName);
+  const safeFullName = escapeHtml(fullName);
+  const safeEmail = escapeHtml(email);
+  const safeSubject = escapeHtml(subject);
+  const safeMessage = escapeHtml(message);
 
   // 1. Alert to Admin (Sent to admin Gmail)
   const adminAlertContent = `
@@ -286,27 +292,27 @@ export async function sendContactFormEmails({
     <table role="presentation" border="0" cellpadding="8" cellspacing="0" style="width: 100%; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; margin: 16px 0;">
       <tr>
         <td style="color: #64748b; width: 110px; font-size: 13px; font-family: ui-monospace, monospace;">Sender Name:</td>
-        <td style="color: #0f172a; font-weight: 600; font-size: 14px;">${fullName}</td>
+        <td style="color: #0f172a; font-weight: 600; font-size: 14px;">${safeFullName}</td>
       </tr>
       <tr>
         <td style="color: #64748b; font-size: 13px; font-family: ui-monospace, monospace;">Email:</td>
         <td style="color: #0284c7; font-weight: 500; font-size: 14px;">
-          <a href="mailto:${email}" style="color: #0284c7; text-decoration: none;">${email}</a>
+          <a href="mailto:${safeEmail}" style="color: #0284c7; text-decoration: none;">${safeEmail}</a>
         </td>
       </tr>
       <tr>
         <td style="color: #64748b; font-size: 13px; font-family: ui-monospace, monospace;">Topic:</td>
-        <td style="color: #0f172a; font-size: 14px;">${subject}</td>
+        <td style="color: #0f172a; font-size: 14px;">${safeSubject}</td>
       </tr>
     </table>
 
     <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 3px solid #0284c7; border-radius: 6px; padding: 16px; margin: 18px 0;">
       <p style="margin: 0 0 6px 0; color: #64748b; font-size: 11px; font-family: ui-monospace, monospace; text-transform: uppercase; letter-spacing: 0.8px; font-weight: 600;">Message Content:</p>
-      <p style="margin: 0; color: #1e293b; font-size: 14px; line-height: 1.6; white-space: pre-wrap;">${message}</p>
+      <p style="margin: 0; color: #1e293b; font-size: 14px; line-height: 1.6; white-space: pre-wrap;">${safeMessage}</p>
     </div>
 
     <p style="margin-top: 20px; font-size: 13px; color: #64748b;">
-      💡 <em>You can hit <strong>Reply</strong> in your email client to respond directly to ${fullName} (${email}).</em>
+      💡 <em>You can hit <strong>Reply</strong> in your email client to respond directly to ${safeFullName} (${safeEmail}).</em>
     </p>
   `;
 
@@ -320,13 +326,13 @@ export async function sendContactFormEmails({
 
   // 2. Acknowledgment to Sender
   const userAckContent = `
-    <p>Hi ${firstName},</p>
-    <p>Thank you for reaching out to <strong>CSwithBS Support</strong>. We have received your message regarding <em>"${subject}"</em>.</p>
+    <p>Hi ${safeFirstName},</p>
+    <p>Thank you for reaching out to <strong>CSwithBS Support</strong>. We have received your message regarding <em>"${safeSubject}"</em>.</p>
     <p>Our team reviews all inquiries and will get back to you as soon as possible.</p>
     
     <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 3px solid #0f172a; border-radius: 6px; padding: 16px; margin: 20px 0;">
       <p style="margin: 0 0 6px 0; color: #64748b; font-size: 11px; font-family: ui-monospace, monospace; text-transform: uppercase; letter-spacing: 0.8px; font-weight: 600;">Your Message Summary:</p>
-      <p style="margin: 0; color: #334155; font-size: 14px; line-height: 1.6; white-space: pre-wrap;">${message}</p>
+      <p style="margin: 0; color: #334155; font-size: 14px; line-height: 1.6; white-space: pre-wrap;">${safeMessage}</p>
     </div>
 
     <p style="margin-top: 20px; font-size: 14px; color: #334155;">

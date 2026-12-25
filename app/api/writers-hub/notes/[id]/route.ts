@@ -8,34 +8,29 @@ import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import { revalidatePath } from 'next/cache';
 import { pickAllowedFields } from '@/lib/security';
 
-// GET single note
+// GET single note (staff or author only; public readers use /courses & /api/courses/lesson-access)
 export async function GET(
     _request: Request,
     { params }: { params: Promise<{ id: string }> }
 ) {
     try {
+        const session = await getServerSession(authOptions);
+        const user = session?.user as any;
+        if (!session || !user?.id) {
+            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        }
+
         const { id } = await params;
         await dbConnect();
         const note = await Note.findById(id).populate('subject', 'status').lean();
         if (!note) return NextResponse.json({ error: 'Note not found' }, { status: 404 });
 
-        const isScheduledLive =
-            note.status === 'scheduled' &&
-            note.scheduledPublishDate &&
-            new Date(note.scheduledPublishDate) <= new Date();
-        const isLive = note.status === 'published' || isScheduledLive;
-        const subjectDraft = (note.subject as any)?.status === 'draft';
+        const roles: string[] = Array.isArray(user?.roles) ? user.roles : [];
+        const isStaff = roles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'WRITER'].includes(String(r).toUpperCase()));
+        const isAuthor = note.author?.toString() === user.id;
 
-        if (!isLive || subjectDraft) {
-            const session = await getServerSession(authOptions);
-            const user = session?.user as any;
-            const roles: string[] = Array.isArray(user?.roles) ? user.roles : [];
-            const isStaff = roles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'WRITER', 'EDITOR'].includes(r.toUpperCase()));
-            const isAuthor = user?.id && note.author?.toString() === user.id;
-
-            if (!session || (!isStaff && !isAuthor)) {
-                return NextResponse.json({ error: 'Note not found' }, { status: 404 });
-            }
+        if (!isStaff && !isAuthor) {
+            return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
         }
 
         return NextResponse.json(note);
@@ -68,14 +63,28 @@ export async function PATCH(
         }
 
         const rawBody = await request.json();
-        const allowedNoteFields = [
-            'title', 'slug', 'excerpt', 'content', 'contentJson',
-            'subject', 'chapter', 'order', 'language', 'image',
-            'tags', 'featured', 'status', 'scheduledPublishDate',
-            'isFreePreview', 'isRestricted', 'resources',
-            'seoTitle', 'seoDescription', 'canonicalUrl', 'ogImage', 'noindex'
-        ] as const;
+        const allowedNoteFields = isSuperOrAdmin
+            ? ([
+                'title', 'slug', 'excerpt', 'content', 'contentJson',
+                'subject', 'chapter', 'order', 'language', 'image',
+                'tags', 'featured', 'status', 'scheduledPublishDate',
+                'isFreePreview', 'isRestricted', 'resources',
+                'seoTitle', 'seoDescription', 'canonicalUrl', 'ogImage', 'noindex'
+            ] as const)
+            : ([
+                'title', 'slug', 'excerpt', 'content', 'contentJson',
+                'subject', 'chapter', 'order', 'language', 'image',
+                'tags', 'resources',
+                'seoTitle', 'seoDescription', 'canonicalUrl', 'ogImage', 'noindex'
+            ] as const);
         const body = pickAllowedFields<Record<string, any>>(rawBody, allowedNoteFields);
+
+        if (!isSuperOrAdmin && rawBody?.status !== undefined) {
+            const requestedStatus = String(rawBody.status);
+            if (requestedStatus === 'draft' || requestedStatus === 'pending_approval') {
+                body.status = requestedStatus;
+            }
+        }
 
         // Recalculate read time if content changes
         if (body.content || body.contentJson) {

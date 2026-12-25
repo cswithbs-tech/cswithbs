@@ -27,32 +27,39 @@ async function getLandingData() {
     const Post = (await import("@/models/Post")).default;
     const Category = (await import("@/models/Category")).default;
 
-    let notes = await Note.find(publishedFilter)
-      .sort({ createdAt: -1 })
-      .limit(4)
-      .populate("subject", "name slug")
-      .lean();
+    const [notes, subjects, featuredBlogs, featuredCollaborations] = await Promise.all([
+      Note.find(publishedFilter)
+        .sort({ createdAt: -1 })
+        .limit(4)
+        .select("title slug excerpt subject createdAt readTime image")
+        .populate("subject", "name slug")
+        .lean(),
+      Subject.find({ status: { $ne: "draft" } })
+        .sort({ name: 1 })
+        .limit(4)
+        .select("name slug description coverImage color level")
+        .lean(),
+      Post.find(publishedFilter)
+        .sort({ featured: -1, createdAt: -1 })
+        .limit(4)
+        .populate("category", "name")
+        .select("title slug excerpt image category createdAt readTime")
+        .lean(),
+      Collaboration.find({ status: "published", isFeatured: true })
+        .sort({ createdAt: -1 })
+        .limit(4)
+        .select("title slug summary coverImage student createdAt tags")
+        .populate("student", "name")
+        .lean(),
+    ]);
 
-    let subjects = await Subject.find({ status: { $ne: "draft" } }).sort({ name: 1 }).limit(4).lean();
-    
-    let featuredBlogs = await Post.find(publishedFilter)
-      .sort({ featured: -1, createdAt: -1 })
-      .limit(4)
-      .populate("category", "name")
-      .select("title slug excerpt image category createdAt readTime")
-      .lean();
-
-    let collaborations = await Collaboration.find({ status: "published", isFeatured: true })
-      .sort({ createdAt: -1 })
-      .limit(4)
-      .populate("student", "name")
-      .lean();
-    
+    let collaborations = featuredCollaborations;
     // Fallback if no featured items yet
     if (collaborations.length === 0) {
       collaborations = await Collaboration.find({ status: "published" })
         .sort({ createdAt: -1 })
         .limit(4)
+        .select("title slug summary coverImage student createdAt tags")
         .populate("student", "name")
         .lean();
     }

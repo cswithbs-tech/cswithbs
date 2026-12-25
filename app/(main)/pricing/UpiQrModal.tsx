@@ -75,6 +75,12 @@ export function UpiQrModal({
     };
   }, [open, submitting, onClose]);
 
+  const handleClose = () => {
+    if (submitting) return;
+    setStep("scan");
+    onClose();
+  };
+
   if (!open) return null;
 
   const handleCopyUpi = async () => {
@@ -109,9 +115,7 @@ export function UpiQrModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150"
-      onClick={() => {
-        if (!submitting) onClose();
-      }}
+      onClick={handleClose}
       role="dialog"
       aria-modal="true"
       aria-label="UPI QR Checkout"
@@ -123,7 +127,7 @@ export function UpiQrModal({
         {/* Close button */}
         <button
           type="button"
-          onClick={onClose}
+          onClick={handleClose}
           disabled={submitting}
           aria-label="Close checkout"
           className="absolute top-3.5 right-3.5 z-10 w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:text-white light:hover:text-foreground hover:bg-white/10 light:hover:bg-surface-elevated transition-colors disabled:opacity-40 cursor-pointer"

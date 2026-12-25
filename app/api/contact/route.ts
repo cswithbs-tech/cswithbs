@@ -16,11 +16,24 @@ export async function POST(req: Request) {
       );
     }
 
-    const body = await req.json();
-    const { firstName, lastName, email, subject, message } = body;
+    const body = await req.json().catch(() => ({}));
+    const firstName =
+      typeof body?.firstName === "string" ? body.firstName.trim().slice(0, 80) : "";
+    const lastName =
+      typeof body?.lastName === "string" ? body.lastName.trim().slice(0, 80) : "";
+    const email =
+      typeof body?.email === "string" ? body.email.trim().toLowerCase().slice(0, 160) : "";
+    const subject =
+      typeof body?.subject === "string" ? body.subject.trim().slice(0, 160) : "";
+    const message =
+      typeof body?.message === "string" ? body.message.trim().slice(0, 3000) : "";
 
     if (!firstName || !lastName || !email || !subject || !message) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return NextResponse.json({ error: "Invalid email address" }, { status: 400 });
     }
 
     await dbConnect();

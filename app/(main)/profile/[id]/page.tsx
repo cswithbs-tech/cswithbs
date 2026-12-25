@@ -7,6 +7,7 @@ import { Button } from "@/app/components/ui/Button";
 import { Container } from "@/app/components/ui/Container";
 import GlobalLoading from "@/app/loading";
 import { useToast } from "@/app/context/ToastContext";
+import { hasActiveProAccess } from "@/lib/pro-settings";
 import {
   Twitter,
   Linkedin,
@@ -208,7 +209,7 @@ export default function UserProfilePage({
                     {user.roles?.includes("WRITER") && !user.roles?.some((r: string) => ["SUPER_ADMIN", "ADMIN"].includes(r)) && (
                       <PenTool className="w-6 h-6 text-accent drop-shadow-[0_0_5px_rgba(var(--color-accent),0.6)]" />
                     )}
-                    {user.isPremium && (
+                    {hasActiveProAccess(user) && (
                       <Star className="w-6 h-6 text-yellow-400 drop-shadow-[0_0_5px_rgba(250,204,21,0.6)]" />
                     )}
                   </h1>

@@ -1,6 +1,7 @@
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import dbConnect from "@/lib/db";
+import { escapeRegex } from "@/lib/security";
 import User from "@/models/User";
 import Post from "@/models/Post";
 import Comment from "@/models/Comment";
@@ -27,7 +28,7 @@ async function getUsers(
   const dbQuery: any = {};
 
   if (query) {
-    const searchRegex = new RegExp(query, "i");
+    const searchRegex = new RegExp(escapeRegex(query.slice(0, 100)), "i");
     dbQuery.$or = [{ name: searchRegex }, { email: searchRegex }];
   }
 

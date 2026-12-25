@@ -101,15 +101,17 @@ async function getBlogData(searchParams: {
       }
     }
 
-    // 3. Build Query
-    const query: any = { ...publishedFilter };
+    // 3. Build Query (use $and so search $or never overwrites publishedFilter.$or)
+    const query: any = { $and: [publishedFilter] };
     if (searchParams.q) {
       const safeQ = escapeRegex(searchParams.q.slice(0, 100));
-      query.$or = [
-        { title: { $regex: safeQ, $options: "i" } },
-        { content: { $regex: safeQ, $options: "i" } },
-        { excerpt: { $regex: safeQ, $options: "i" } },
-      ];
+      query.$and.push({
+        $or: [
+          { title: { $regex: safeQ, $options: "i" } },
+          { content: { $regex: safeQ, $options: "i" } },
+          { excerpt: { $regex: safeQ, $options: "i" } },
+        ],
+      });
     }
 
     if (searchParams.category && searchParams.category !== "All") {
@@ -164,6 +166,7 @@ async function getBlogData(searchParams: {
       .sort(sortQuery)
       .skip(skip)
       .limit(postsPerPage)
+      .select("title slug excerpt image category author createdAt readTime views likes")
       .populate("author", "name image")
       .populate("category", "name")
       .lean();

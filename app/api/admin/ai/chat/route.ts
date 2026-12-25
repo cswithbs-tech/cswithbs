@@ -10,6 +10,8 @@ import Note from "@/models/Note";
 import Post from "@/models/Post";
 import { callGeminiChat, GeminiChatMessage } from "@/lib/ai";
 import { AI_FEATURES_ENABLED, disabledFeatureResponse } from "@/lib/features";
+import { isAdmin } from "@/lib/authz";
+import mongoose from "mongoose";
 
 export async function GET(req: Request) {
   if (!AI_FEATURES_ENABLED) {
@@ -21,23 +23,26 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const userRoles = (session.user as any)?.roles || [];
-    const isAuthorized = Array.isArray(userRoles)
-      ? userRoles.some((r: string) => ["ADMIN", "SUPER_ADMIN", "admin", "super_admin"].includes(r))
-      : ["ADMIN", "SUPER_ADMIN", "admin", "super_admin"].includes(userRoles);
-
-    if (!isAuthorized) {
+    if (!isAdmin(session.user as { roles?: unknown })) {
       return NextResponse.json({ error: "Forbidden: Admins only" }, { status: 403 });
     }
 
+    const userId = (session.user as { id?: string })?.id;
     const { searchParams } = new URL(req.url);
     const conversationId = searchParams.get("conversationId");
-    if (!conversationId) {
-      return NextResponse.json({ error: "conversationId is required" }, { status: 400 });
+    if (!conversationId || !mongoose.Types.ObjectId.isValid(conversationId)) {
+      return NextResponse.json({ error: "Valid conversationId is required" }, { status: 400 });
     }
 
     await dbConnect();
-    const messages = await AiMessage.find({ conversationId })
+    const ownedConv = await AiConversation.findOne({ _id: conversationId, userId })
+      .select("_id")
+      .lean();
+    if (!ownedConv) {
+      return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
+    }
+
+    const messages = await AiMessage.find({ conversationId: ownedConv._id })
       .sort({ createdAt: 1 })
       .limit(100)
       .lean();

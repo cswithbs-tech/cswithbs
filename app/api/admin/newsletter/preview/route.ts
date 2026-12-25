@@ -3,15 +3,12 @@ import { wrapInEmailTemplate } from "@/lib/emailTemplate";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 
+import { isSuperAdmin } from "@/lib/authz";
+
 export async function POST(req: Request) {
   try {
     const session = await getServerSession(authOptions);
-    const userRoles = (session?.user as any)?.roles || [];
-    const hasAdminRole = Array.isArray(userRoles)
-      ? userRoles.some((r: string) => ["ADMIN", "SUPER_ADMIN", "admin", "super_admin"].includes(r))
-      : ["admin", "super_admin"].includes(userRoles);
-
-    if (!session || !hasAdminRole) {
+    if (!session || !isSuperAdmin(session.user as { roles?: unknown; role?: unknown })) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 

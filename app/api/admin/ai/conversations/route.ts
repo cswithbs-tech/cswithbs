@@ -117,8 +117,11 @@ export async function DELETE(req: Request) {
     const userId = (session.user as any)?.id;
     await dbConnect();
 
-    await AiConversation.findOneAndDelete({ _id: id, userId });
-    await AiMessage.deleteMany({ conversationId: id });
+    const deleted = await AiConversation.findOneAndDelete({ _id: id, userId });
+    if (!deleted) {
+      return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
+    }
+    await AiMessage.deleteMany({ conversationId: deleted._id });
 
     return NextResponse.json({ success: true });
   } catch (error: any) {

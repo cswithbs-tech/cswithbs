@@ -194,21 +194,31 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       //    - CANNOT modify a target who is currently 'admin' or 'super_admin'.
 
       const isCurrentUserAdminOnly = !currentUserRoles.some((r: string) => ['SUPER_ADMIN', 'super_admin'].includes(r));
-      if (isCurrentUserAdminOnly && newRoles !== undefined) {
-          // 1. Prevent promoting to admin/super_admin
-          if (newRoles.some((r: string) => ['ADMIN', 'SUPER_ADMIN'].includes(r.toUpperCase()))) {
+      const targetRolesUpper = Array.isArray(targetUser.roles)
+        ? targetUser.roles.map((r: string) => String(r).toUpperCase())
+        : [];
+      const currentUserId = String((session.user as { id?: string })?.id || '');
+      const isSelf = currentUserId !== '' && currentUserId === String(targetUser._id);
+
+      if (isCurrentUserAdminOnly) {
+          // 1. Prevent modifying a superior or peer ADMIN/SUPER_ADMIN on ANY field (roles, isPremium, restrictions)
+          if (targetRolesUpper.some((r: string) => ['ADMIN', 'SUPER_ADMIN'].includes(r)) && !isSelf) {
+              return NextResponse.json({ error: 'Unauthorized: Cannot modify a superior or peer' }, { status: 403 });
+          }
+          // 2. Prevent promoting self or others to ADMIN/SUPER_ADMIN
+          if (
+              newRoles !== undefined &&
+              newRoles.some((r: string) => ['ADMIN', 'SUPER_ADMIN'].includes(String(r).toUpperCase()))
+          ) {
               return NextResponse.json({ error: 'Unauthorized: Admins cannot create other Admins' }, { status: 403 });
           }
-          // 2. Prevent modifying existing admins
-          if (targetUser.roles?.some((r: string) => ['ADMIN', 'SUPER_ADMIN'].includes(r))) {
-               return NextResponse.json({ error: 'Unauthorized: Cannot modify a superior or peer' }, { status: 403 });
+          // 3. Prevent ADMIN from granting/revoking their own isPremium or changing their own roles
+          if (isSelf && (newRoles !== undefined || isPremium !== undefined || isCourseRestricted !== undefined)) {
+              return NextResponse.json({ error: 'Unauthorized: Cannot modify your own roles or access level' }, { status: 403 });
           }
       }
 
-      // If admin tries to edit premium, we can allow it or restrict it based on rules,
-      // currently allowing it since there are no explicit restrictions.
-
-      const updatedUser = await User.findByIdAndUpdate(id, updateOps, { new: true });
+      const updatedUser = await User.findByIdAndUpdate(id, updateOps, { new: true }).select('-password');
 
       // Notify user if WRITER role was added
       if (

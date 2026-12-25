@@ -41,10 +41,10 @@ const UserSchema = new Schema(
   { timestamps: true }
 );
 
-// Delete the model if it exists to ensure schema updates take effect in dev
-if (mongoose.models?.User) {
+// Only reset model cache in dev so hot-reloading picks up schema changes
+if (process.env.NODE_ENV !== 'production' && mongoose.models?.User) {
   delete mongoose.models.User;
 }
 
-export const User = mongoose.model('User', UserSchema);
+export const User = mongoose.models.User || mongoose.model('User', UserSchema);
 export default User;

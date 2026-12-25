@@ -14,38 +14,32 @@ export async function POST(req: Request) {
       );
     }
 
-    const { email } = await req.json();
+    const body = await req.json().catch(() => ({}));
+    const rawEmail = typeof body?.email === "string" ? body.email : "";
+    const cleanEmail = rawEmail.trim().toLowerCase();
 
-    if (!email) {
-      return NextResponse.json({ error: "Email address is required" }, { status: 400 });
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return NextResponse.json(
+        { error: "Please provide a valid email address" },
+        { status: 400 },
+      );
     }
-
-    const cleanEmail = email.trim().toLowerCase();
 
     await dbConnect();
 
     const subscriber = await Subscriber.findOne({
-      email: { $regex: `^${escapeRegex(cleanEmail)}$`, $options: 'i' },
+      email: { $regex: `^${escapeRegex(cleanEmail)}$`, $options: "i" },
     });
 
-    if (!subscriber) {
-      await Subscriber.create({
-        email: cleanEmail,
-        active: false,
-        source: 'unsubscribed',
-      });
-      return NextResponse.json({
-        success: true,
-        message: "You have been successfully unsubscribed from the CSwithBS newsletter.",
-      });
+    if (subscriber) {
+      subscriber.active = false;
+      await subscriber.save();
     }
 
-    subscriber.active = false;
-    await subscriber.save();
-
+    // Return identical response whether subscribed or not (prevents account enumeration & DB pollution)
     return NextResponse.json({
       success: true,
-      message: "You have been successfully unsubscribed from the CSwithBS newsletter.",
+      message: "If that email was subscribed, it has been unsubscribed from the CSwithBS newsletter.",
     });
   } catch (error) {
     console.error("Unsubscribe error:", error);

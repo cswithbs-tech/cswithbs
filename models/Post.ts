@@ -68,6 +68,8 @@ const PostSchema: Schema = new Schema(
   { timestamps: true },
 );
 
+PostSchema.index({ status: 1, scheduledPublishDate: 1, createdAt: -1 });
+
 // Prevent overwrite model error in development
 export default mongoose.models.Post ||
   mongoose.model<IPost>("Post", PostSchema);
