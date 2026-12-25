@@ -10,6 +10,7 @@ import {
   type RazorpayRemotePayment,
 } from "@/lib/razorpay-verify";
 import { fulfillRazorpayOrder } from "@/lib/payment-fulfillment";
+import { RAZORPAY_ENABLED, disabledFeatureResponse } from "@/lib/features";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,9 @@ interface SessionUser {
 }
 
 export async function POST(req: Request) {
+  if (!RAZORPAY_ENABLED) {
+    return disabledFeatureResponse("Razorpay Checkout");
+  }
   try {
     const session = await getServerSession(authOptions);
     const sessionUser = session?.user as SessionUser | undefined;

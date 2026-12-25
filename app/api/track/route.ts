@@ -5,11 +5,16 @@ import dbConnect from '@/lib/db';
 import { UAParser } from 'ua-parser-js';
 import { iso2ToCountry } from '@/lib/country';
 import { checkRateLimit, getClientIp } from '@/lib/security';
+import { CUSTOM_TRACKING_ENABLED } from '@/lib/features';
 
 const BOT_UA_PATTERN = /bot|crawler|spider|crawling|scraper|curl|wget|python-requests|headless|puppeteer|playwright|scrapy|facebookexternalhit|gptbot|claudebot|anthropic|bytespider|amazonbot/i;
 
 export async function POST(request: Request) {
   try {
+    if (!CUSTOM_TRACKING_ENABLED) {
+      return NextResponse.json({ success: true, ignored: true, reason: 'disabled' });
+    }
+
     // 0. Ignore Development Traffic to prevent polluting analytics
     if (process.env.NODE_ENV === 'development') {
       return NextResponse.json({ success: true, ignored: true, reason: 'development_mode' });

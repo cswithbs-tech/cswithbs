@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { getRazorpayMode } from "@/lib/pro-settings";
 import { fulfillRazorpayOrder } from "@/lib/payment-fulfillment";
+import { RAZORPAY_ENABLED, disabledFeatureResponse } from "@/lib/features";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +39,9 @@ interface RazorpayWebhookPayload {
 }
 
 export async function POST(req: Request) {
+  if (!RAZORPAY_ENABLED) {
+    return disabledFeatureResponse("Razorpay Webhook");
+  }
   try {
     const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim();
     const keyId = process.env.RAZORPAY_KEY_ID?.trim();

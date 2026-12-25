@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { CUSTOM_TRACKING_ENABLED } from "@/lib/features";
 import { Inter, Outfit, JetBrains_Mono, Lora } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "./providers";
@@ -82,9 +83,11 @@ export default async function RootLayout({
           <AuthProvider>
             <ToastProvider>
               <GlobalNotificationObserver />
-              <Suspense fallback={null}>
-                <ClientTracker />
-              </Suspense>
+              {CUSTOM_TRACKING_ENABLED && (
+                <Suspense fallback={null}>
+                  <ClientTracker />
+                </Suspense>
+              )}
               <MaintenanceGate>{children}</MaintenanceGate>
             </ToastProvider>
           </AuthProvider>

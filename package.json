@@ -10,7 +10,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "npx --yes tsx tests/payment-fulfillment.test.ts && npx --yes tsx tests/security-and-rbac.test.ts"
+    "test": "tsx tests/payment-fulfillment.test.ts && tsx tests/security-and-rbac.test.ts"
   },
   "dependencies": {
     "@next/third-parties": "^16.1.4",
@@ -91,6 +91,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.1.1",
     "tailwindcss": "^4",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   }
 }

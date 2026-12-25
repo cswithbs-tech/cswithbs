@@ -60,16 +60,25 @@ export async function GET(request: Request) {
 
     const chapter = await Chapter.findById(chapterId)
       .select("resources subject")
-      .populate("subject", "status")
+      .populate("subject", "status isRestricted")
       .lean();
 
     if (!chapter) {
       return NextResponse.json({ error: "Chapter not found" }, { status: 404 });
     }
 
-    const subjectStatus = (chapter.subject as { status?: string } | undefined)?.status;
-    if (subjectStatus === "draft" && !isPrivileged) {
+    const subjectDoc = chapter.subject as
+      | { status?: string; isRestricted?: boolean }
+      | undefined;
+    if (subjectDoc?.status !== "published" && !isPrivileged) {
       return NextResponse.json({ error: "Chapter not found" }, { status: 404 });
+    }
+
+    if (subjectDoc?.isRestricted && !canAccessPremium) {
+      return NextResponse.json(
+        { error: "Lifetime PRO membership is required for this course's resources." },
+        { status: 403 },
+      );
     }
 
     const resources = Array.isArray(chapter.resources) ? chapter.resources : [];
