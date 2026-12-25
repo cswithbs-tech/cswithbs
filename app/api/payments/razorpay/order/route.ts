@@ -8,6 +8,7 @@ import PaymentRequest from "@/models/PaymentRequest";
 import { getSiteSettings } from "@/lib/settings";
 import {
   getRazorpayMode,
+  hasActiveProAccess,
   parseProPaymentConfig,
   parseProPriceToPaise,
 } from "@/lib/pro-settings";
@@ -59,17 +60,20 @@ export async function POST() {
 
     await dbConnect();
     const dbUser = await User.findById(sessionUser.id)
-      .select("isPremium roles email name")
+      .select("isPremium roles premiumExpiryDate email name")
       .lean();
     if (!dbUser) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
     if (
-      dbUser.isPremium ||
-      (Array.isArray(dbUser.roles) && dbUser.roles.includes("PREMIUM"))
+      hasActiveProAccess({
+        isPremium: dbUser.isPremium,
+        roles: dbUser.roles as string[],
+        premiumExpiryDate: dbUser.premiumExpiryDate,
+      })
     ) {
       return NextResponse.json(
-        { error: "Your account already has Lifetime PRO access." },
+        { error: "Your account already has active PRO access." },
         { status: 400 },
       );
     }

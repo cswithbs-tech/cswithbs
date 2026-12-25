@@ -56,7 +56,7 @@ export async function PATCH(
         if (!note) return NextResponse.json({ error: 'Note not found' }, { status: 404 });
 
         const isSuperOrAdmin = user?.roles?.some((r: string) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
-        const isAuthor = note.author.toString() === user.id;
+        const isAuthor = Boolean(note.author && note.author.toString() === user.id);
 
         if (!isSuperOrAdmin && !isAuthor) {
             return NextResponse.json({ error: 'Unauthorized: You can only edit your own notes.' }, { status: 403 });
@@ -162,7 +162,7 @@ export async function DELETE(
         if (!note) return NextResponse.json({ error: 'Note not found' }, { status: 404 });
 
         const isSuperOrAdmin = user?.roles?.some((r: string) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
-        const isAuthor = note.author.toString() === user.id;
+        const isAuthor = Boolean(note.author && note.author.toString() === user.id);
 
         if (!isSuperOrAdmin && !isAuthor) {
             return NextResponse.json({ error: 'Unauthorized: You can only delete your own notes.' }, { status: 403 });

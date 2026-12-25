@@ -88,6 +88,7 @@ const NoteSchema: Schema = new Schema(
 );
 
 NoteSchema.index({ subject: 1, status: 1, order: 1 });
+NoteSchema.index({ status: 1, scheduledPublishDate: 1, createdAt: -1 });
 
 // Prevent overwrite model error in development
 export default mongoose.models.Note ||

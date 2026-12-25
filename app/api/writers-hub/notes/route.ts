@@ -16,7 +16,9 @@ export async function GET(request: Request) {
     try {
         const session = await getServerSession(authOptions);
         const user = session?.user as any;
-        if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        if (!session || !isStaff(user)) {
+            return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+        }
 
         const { searchParams } = new URL(request.url);
         const rawPage = Number.parseInt(searchParams.get('page') || '1', 10);
@@ -53,6 +55,9 @@ export async function GET(request: Request) {
         else if (sortParam === 'views_asc') sortQuery = { views: 1 };
 
         if (subject) {
+            if (!/^[a-fA-F0-9]{24}$/.test(subject)) {
+                return NextResponse.json({ notes: [], total: 0, totalPages: 0 });
+            }
             dbQuery.subject = subject;
         }
 

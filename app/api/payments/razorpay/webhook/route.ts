@@ -1,10 +1,7 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
-import dbConnect from "@/lib/db";
-import PaymentOrder from "@/models/PaymentOrder";
-import PaymentRequest from "@/models/PaymentRequest";
-import User from "@/models/User";
-import Notification from "@/models/Notification";
+import { getRazorpayMode } from "@/lib/pro-settings";
+import { fulfillRazorpayOrder } from "@/lib/payment-fulfillment";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +31,7 @@ interface RazorpayWebhookPayload {
         amount?: number;
         currency?: string;
         status?: string;
+        notes?: Record<string, unknown>;
       };
     };
   };
@@ -42,9 +40,10 @@ interface RazorpayWebhookPayload {
 export async function POST(req: Request) {
   try {
     const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim();
-    if (!webhookSecret) {
+    const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+    if (!webhookSecret || !keyId) {
       return NextResponse.json(
-        { error: "Razorpay webhook secret is not configured." },
+        { error: "Razorpay webhook is not fully configured." },
         { status: 503 },
       );
     }
@@ -74,85 +73,41 @@ export async function POST(req: Request) {
     const payment = payload?.payload?.payment?.entity;
     const orderId = String(payment?.order_id || "").trim();
     const paymentId = String(payment?.id || "").trim();
-    const amount = Number(payment?.amount || 0);
-    const currency = String(payment?.currency || "").toUpperCase();
-    const status = String(payment?.status || "").toLowerCase();
 
-    if (!orderId || !paymentId || status !== "captured") {
+    if (!orderId || !paymentId) {
       return NextResponse.json({ received: true, skipped: true });
     }
 
-    await dbConnect();
+    const result = await fulfillRazorpayOrder({
+      orderId,
+      paymentId,
+      amountPaise: Number(payment?.amount || 0),
+      currency: String(payment?.currency || ""),
+      paymentStatus: String(payment?.status || ""),
+      activeMode: getRazorpayMode(keyId),
+      source: "webhook",
+      ...(payment?.notes?.userId !== undefined
+        ? { remoteOrderUserId: String(payment.notes.userId || "") }
+        : {}),
+    });
 
-    const orderDoc = await PaymentOrder.findOne({ orderId }).lean();
-    if (!orderDoc) {
-      // Unknown order (e.g. from another product sharing the same Razorpay account)
-      return NextResponse.json({ received: true, ignored: "unknown_order" });
-    }
-
-    if (
-      amount !== Number(orderDoc.expectedAmountPaise) ||
-      currency !== String(orderDoc.currency || "INR").toUpperCase()
-    ) {
-      console.error("Razorpay webhook amount/currency mismatch:", { orderId });
+    if (!result.ok) {
+      // Unknown orders belonging to other products on the same Razorpay account can safely be ignored
+      if (result.code === "order_not_found") {
+        return NextResponse.json({ received: true, ignored: "unknown_order" });
+      }
+      // Return non-2xx on transient/user/mismatch errors so Razorpay retries or flags in Dashboard
       return NextResponse.json(
-        { error: "Amount or currency mismatch." },
-        { status: 400 },
+        { error: result.error, code: result.code },
+        { status: result.status },
       );
     }
 
-    const userId = String(orderDoc.user);
-    const normalizedPaymentId = paymentId.toUpperCase();
-
-    // Idempotent atomic claim
-    const claimed = await PaymentOrder.findOneAndUpdate(
-      { orderId, status: "created" },
-      { $set: { status: "paid", paymentId, paidAt: new Date() } },
-      { new: true },
-    ).lean();
-
-    if (!claimed) {
-      const dbUser = await User.findById(userId).select("isPremium").lean();
-      if (dbUser && !dbUser.isPremium) {
-        await User.findByIdAndUpdate(userId, {
-          $set: { isPremium: true, premiumExpiryDate: null },
-          $addToSet: { roles: "PREMIUM" },
-        });
-      }
-      return NextResponse.json({ received: true, alreadyProcessed: true });
-    }
-
-    try {
-      await PaymentRequest.create({
-        user: userId,
-        method: "razorpay_checkout",
-        amountLabel: orderDoc.amountLabel,
-        utrNumber: normalizedPaymentId,
-        note: `Order ID: ${orderId} (Webhook)`,
-        status: "approved",
-        adminNote: "Auto-verified via Razorpay Webhook",
-        reviewedBy: "Razorpay Webhook",
-        reviewedAt: new Date(),
-      });
-    } catch (err: unknown) {
-      const mongoErr = err as { code?: number };
-      if (mongoErr?.code !== 11000) throw err;
-    }
-
-    await User.findByIdAndUpdate(userId, {
-      $set: { isPremium: true, premiumExpiryDate: null },
-      $addToSet: { roles: "PREMIUM" },
+    return NextResponse.json({
+      received: true,
+      upgraded: !result.alreadyFulfilled,
+      alreadyProcessed: result.alreadyFulfilled,
     });
-
-    await Notification.create({
-      type: "PERSONAL",
-      recipient: userId,
-      title: "Welcome to CSwithBS Lifetime PRO!",
-      message: `Your Razorpay payment (${paymentId}) has been confirmed. Your permanent PRO access is now active.`,
-      link: "/courses",
-    });
-
-    return NextResponse.json({ received: true, upgraded: true });
   } catch (error) {
     console.error("Razorpay webhook error:", error);
     return NextResponse.json(

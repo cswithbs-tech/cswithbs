@@ -4,6 +4,7 @@ import dbConnect from '@/lib/db';
 import Post from '@/models/Post';
 import Subject from '@/models/Subject';
 import Note from '@/models/Note';
+import { buildPublishedFilter } from '@/lib/publication';
 
 const BASE_URL = 'https://www.cswithbs.com'; // Production URL
 
@@ -15,13 +16,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }
   await dbConnect();
   
+  const publishedFilter = buildPublishedFilter();
+
   // Fetch Published AND 'Lazy Published' Scheduled Posts
-  const posts = await Post.find({ 
-    $or: [
-      { status: 'published' },
-      { status: 'scheduled', scheduledPublishDate: { $lte: new Date() } }
-    ],
-    noindex: { $ne: true } 
+  const posts = await Post.find({
+    ...publishedFilter,
+    noindex: { $ne: true },
   }).sort({ updatedAt: -1 }).select('slug updatedAt').lean();
 
   const blogEntries: MetadataRoute.Sitemap = posts.map((post: any) => ({
@@ -99,10 +99,34 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.9,
     },
     {
+      url: `${BASE_URL}/courses/all`,
+      lastModified: new Date(),
+      changeFrequency: 'weekly',
+      priority: 0.8,
+    },
+    {
+      url: `${BASE_URL}/pricing`,
+      lastModified: new Date(),
+      changeFrequency: 'weekly',
+      priority: 0.8,
+    },
+    {
+      url: `${BASE_URL}/gallery`,
+      lastModified: new Date(),
+      changeFrequency: 'monthly',
+      priority: 0.6,
+    },
+    {
       url: `${BASE_URL}/research`,
       lastModified: new Date(),
       changeFrequency: 'weekly',
       priority: 0.8,
+    },
+    {
+      url: `${BASE_URL}/research/collaborations`,
+      lastModified: new Date(),
+      changeFrequency: 'weekly',
+      priority: 0.7,
     },
     {
       url: `${BASE_URL}/privacy`,

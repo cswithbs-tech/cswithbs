@@ -66,7 +66,7 @@ export async function GET() {
           lastSeen: { $gte: new Date(Date.now() - 5 * 60 * 1000) } 
       }),
 
-      User.find().sort({ createdAt: -1 }).limit(5).lean(),
+      User.find().sort({ createdAt: -1 }).limit(5).select('name email image roles isPremium createdAt').lean(),
       Visitor.find().sort({ lastSeen: -1 }).limit(10).lean(),
       Post.find().sort({ views: -1 }).limit(5).select('title views category').lean(), // Top Posts
 

@@ -60,6 +60,7 @@ interface SessionUser {
   name?: string | null;
   email?: string | null;
   isPremium?: boolean;
+  premiumExpiryDate?: string | null;
   roles?: string[];
 }
 
@@ -176,6 +177,7 @@ export function PricingClient({
     hasActiveProAccess({
       isPremium: user?.isPremium,
       roles: user?.roles,
+      premiumExpiryDate: user?.premiumExpiryDate,
     });
 
   const whatsappUrl = buildWhatsappPaymentUrl(config, user?.email, user?.name);

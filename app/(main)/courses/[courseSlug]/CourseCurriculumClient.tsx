@@ -242,6 +242,8 @@ export function CourseCurriculumClient({
                                   key={rIdx}
                                   resource={{ ...res, isPremium: Boolean(res.isPremium) }}
                                   accentColor={accentColor}
+                                  chapterId={chapter._id}
+                                  resourceIndex={rIdx}
                                 />
                               ))}
                             </div>

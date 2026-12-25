@@ -1,205 +1,345 @@
 import NextAuth, { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
+import GoogleProvider from "next-auth/providers/google";
+import GitHubProvider from "next-auth/providers/github";
+import bcrypt from "bcryptjs";
 import dbConnect from "@/lib/db";
 import User from "@/models/User";
 import Setting from "@/models/Setting";
 import Notification from "@/models/Notification";
-import bcrypt from "bcryptjs";
-import { checkRateLimit } from "@/lib/security";
+import { checkRateLimit, getClientIp } from "@/lib/security";
 
-import GoogleProvider from "next-auth/providers/google";
-import GitHubProvider from "next-auth/providers/github";
+interface DbUserClaims {
+  _id: { toString(): string };
+  name?: string;
+  email?: string;
+  image?: string;
+  roles?: string[];
+  isPremium?: boolean;
+  premiumExpiryDate?: Date | string | null;
+  isCourseRestricted?: boolean;
+  university?: string;
+  semester?: string;
+  year?: string;
+  degree?: string;
+}
+
+function applyDbUserToToken(token: Record<string, unknown>, dbUser: DbUserClaims) {
+  token.id = dbUser._id.toString();
+  token.name = dbUser.name || "";
+  token.email = dbUser.email || token.email;
+  token.image = dbUser.image || "";
+  token.picture = dbUser.image || "";
+  token.roles = Array.isArray(dbUser.roles) && dbUser.roles.length > 0 ? dbUser.roles : ["USER"];
+  token.isPremium = Boolean(dbUser.isPremium);
+  token.premiumExpiryDate = dbUser.premiumExpiryDate
+    ? new Date(dbUser.premiumExpiryDate).toISOString()
+    : null;
+  token.isCourseRestricted = Boolean(dbUser.isCourseRestricted);
+  token.university = dbUser.university;
+  token.semester = dbUser.semester;
+  token.year = dbUser.year;
+  token.degree = dbUser.degree;
+  token.invalidated = false;
+  token.lastSyncedAt = Date.now();
+}
+
+const DB_USER_PROJECTION =
+  "name email image roles isPremium premiumExpiryDate isCourseRestricted university semester year degree";
 
 export const authOptions: NextAuthOptions = {
-    providers: [
-        GoogleProvider({
-            clientId: process.env.GOOGLE_CLIENT_ID || "",
-            clientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
-        }),
-        GitHubProvider({
-            clientId: process.env.GITHUB_CLIENT_ID || "",
-            clientSecret: process.env.GITHUB_CLIENT_SECRET || "",
-        }),
-        CredentialsProvider({
-            name: "Credentials",
-            credentials: {
-                email: { label: "Email", type: "text" },
-                password: { label: "Password", type: "password" }
-            },
-            async authorize(credentials) {
-                const email =
-                    typeof credentials?.email === "string"
-                        ? credentials.email.trim().toLowerCase()
-                        : "";
-                const password =
-                    typeof credentials?.password === "string"
-                        ? credentials.password
-                        : "";
+  providers: [
+    GoogleProvider({
+      clientId: process.env.GOOGLE_CLIENT_ID || "",
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
+    }),
+    GitHubProvider({
+      clientId: process.env.GITHUB_CLIENT_ID || "",
+      clientSecret: process.env.GITHUB_CLIENT_SECRET || "",
+    }),
+    CredentialsProvider({
+      name: "Credentials",
+      credentials: {
+        email: { label: "Email", type: "text" },
+        password: { label: "Password", type: "password" },
+      },
+      async authorize(credentials, req) {
+        const email =
+          typeof credentials?.email === "string"
+            ? credentials.email.trim().toLowerCase()
+            : "";
+        const password =
+          typeof credentials?.password === "string" ? credentials.password : "";
 
-                if (!email || !password) {
-                    throw new Error("Invalid email or password");
-                }
-
-                const rl = checkRateLimit(`login:${email}`, 10, 15 * 60 * 1000);
-                if (!rl.allowed) {
-                    throw new Error("Too many login attempts. Please try again later.");
-                }
-
-                await dbConnect();
-                
-                // 1. Check Database
-                const user = await User.findOne({ email });
-                if (!user) {
-                    throw new Error("Invalid email or password");
-                }
-
-                // If user registered with social, they might not have a password
-                if (!user.password) {
-                     throw new Error("Please sign in with your social account");
-                }
-
-                const isValid = await bcrypt.compare(password, user.password);
-                if (!isValid) {
-                    throw new Error("Invalid email or password");
-                }
-
-                return {
-                    id: user._id.toString(),
-                    name: user.name,
-                    email: user.email,
-                    image: user.image,
-                    roles: user.roles,
-                    isPremium: user.isPremium
-                };
-            }
-        })
-    ],
-    pages: {
-        signIn: "/login",
-        error: "/login",
-    },
-    callbacks: {
-        async signIn({ user, account }: any) {
-            if (account?.provider === 'google' || account?.provider === 'github') {
-                try {
-                    await dbConnect();
-                    const existingUser = await User.findOne({ email: user.email });
-                    
-                    if (!existingUser) {
-                        // Check if registration is open
-                        const regSetting = await Setting.findOne({ key: 'registration_enabled' });
-                        const registrationOpen = regSetting ? Boolean(regSetting.value) : true; // Default open
-                        if (!registrationOpen) {
-                            return '/login?error=RegistrationClosed';
-                        }
-                        const newUser = await User.create({
-                            name: user.name,
-                            email: user.email,
-                            image: user.image,
-                            roles: ['USER'], 
-                        });
-
-                        // Send personalized welcome notification
-                        try {
-                            const firstName = user.name?.split(' ')[0] || 'there';
-                            await Notification.create({
-                                type: "PERSONAL",
-                                recipient: newUser._id,
-                                title: "Welcome to CSwithBS! 🎉",
-                                message: `Hi ${firstName}! We're thrilled to have you here. Explore our notes, subjects, and feel free to customize your profile.`,
-                                link: `/profile/${newUser._id}`
-                            });
-                        } catch (notifError) {
-                            console.error("Failed to send social welcome notification:", notifError);
-                        }
-                    }
-                    return true;
-                } catch (error) {
-                    console.error("Error creating user from social login:", error);
-                    return false;
-                }
-            }
-            return true;
-        },
-        async jwt({ token, user, trigger, session }: any) {
-            // Initial Sign In
-            if (user) {
-                token.id = user.id;
-                token.name = user.name;
-                token.email = user.email;
-                token.image = user.image;
-                token.picture = user.image;
-                token.roles = user.roles;
-                token.isPremium = (user as any).isPremium;
-                token.isCourseRestricted = (user as any).isCourseRestricted;
-                token.university = (user as any).university;
-                token.semester = (user as any).semester;
-                token.year = (user as any).year;
-                token.degree = (user as any).degree;
-                token.lastSyncedAt = Date.now();
-                return token;
-            }
-
-            // Client update() called
-            if (trigger === "update" && session) {
-                if (session.name) token.name = session.name;
-                if (session.image !== undefined) {
-                    token.image = session.image;
-                    token.picture = session.image;
-                }
-            }
-
-            // Sync with DB only on explicit update() or after 5-minute TTL (avoids querying MongoDB on every session read)
-            const SYNC_TTL_MS = 5 * 60 * 1000;
-            const needsSync =
-                trigger === "update" ||
-                !token.lastSyncedAt ||
-                Date.now() - Number(token.lastSyncedAt) > SYNC_TTL_MS;
-
-            if (token.email && needsSync) {
-                 await dbConnect();
-                 const dbUser = await User.findOne({ email: token.email })
-                   .select("name image roles isPremium isCourseRestricted university semester year degree")
-                   .lean();
-                 if (dbUser) {
-                     token.name = dbUser.name;
-                     token.image = dbUser.image || "";
-                     token.picture = dbUser.image || "";
-                     token.roles = dbUser.roles;
-                     token.isPremium = dbUser.isPremium;
-                     token.id = dbUser._id.toString();
-                     token.isCourseRestricted = dbUser.isCourseRestricted;
-                     token.university = dbUser.university;
-                     token.semester = dbUser.semester;
-                     token.year = dbUser.year;
-                     token.degree = dbUser.degree;
-                     token.lastSyncedAt = Date.now();
-                 } else {
-                     // User was deleted from DB! Destroy the session.
-                     return null;
-                 }
-            }
-
-            return token;
-        },
-        async session({ session, token }: any) {
-             if (session?.user) {
-                const legacyRole = token.role ? [typeof token.role === 'string' ? token.role.toUpperCase() : ''] : [];
-                if (token.name) session.user.name = token.name;
-                session.user.image = token.image || token.picture || session.user.image || "";
-                (session.user as any).roles = token.roles || legacyRole;
-                (session.user as any).isPremium = token.isPremium || false;
-                (session.user as any).id = token.id;
-                (session.user as any).isCourseRestricted = token.isCourseRestricted || false;
-                (session.user as any).university = token.university;
-                (session.user as any).semester = token.semester;
-                (session.user as any).year = token.year;
-                (session.user as any).degree = token.degree;
-            }
-            return session;
+        if (!email || !password) {
+          throw new Error("Invalid email or password");
         }
+
+        // Combined IP + email throttling prevents easy DoS lockout of arbitrary emails
+        const rawHeaders = (req as { headers?: Record<string, string | string[] | undefined> } | undefined)?.headers;
+        const syntheticReq = new Request("http://localhost", {
+          headers: rawHeaders
+            ? Object.entries(rawHeaders).reduce<Record<string, string>>((acc, [k, v]) => {
+                if (typeof v === "string") acc[k] = v;
+                else if (Array.isArray(v) && v[0]) acc[k] = v[0];
+                return acc;
+              }, {})
+            : {},
+        });
+        const ip = getClientIp(syntheticReq);
+
+        const ipRl = checkRateLimit(`login-ip:${ip}`, 30, 15 * 60 * 1000);
+        const pairRl = checkRateLimit(`login:${ip}:${email}`, 10, 15 * 60 * 1000);
+        if (!ipRl.allowed || !pairRl.allowed) {
+          throw new Error("Too many login attempts. Please try again later.");
+        }
+
+        await dbConnect();
+
+        const user = await User.findOne({ email });
+        if (!user) {
+          throw new Error("Invalid email or password");
+        }
+
+        if (!user.password) {
+          throw new Error("Please sign in with your social account");
+        }
+
+        const isValid = await bcrypt.compare(password, user.password);
+        if (!isValid) {
+          throw new Error("Invalid email or password");
+        }
+
+        return {
+          id: user._id.toString(),
+          name: user.name,
+          email: user.email,
+          image: user.image,
+          roles: user.roles,
+          isPremium: Boolean(user.isPremium),
+          premiumExpiryDate: user.premiumExpiryDate
+            ? new Date(user.premiumExpiryDate).toISOString()
+            : null,
+          isCourseRestricted: Boolean(user.isCourseRestricted),
+          university: user.university,
+          semester: user.semester,
+          year: user.year,
+          degree: user.degree,
+        };
+      },
+    }),
+  ],
+  pages: {
+    signIn: "/login",
+    error: "/login",
+  },
+  callbacks: {
+    async signIn({ user, account, profile }) {
+      if (account?.provider === "google" || account?.provider === "github") {
+        const normalizedEmail =
+          typeof user?.email === "string" ? user.email.trim().toLowerCase() : "";
+        if (!normalizedEmail) {
+          return "/login?error=OAuthEmailMissing";
+        }
+
+        // Require verified email on Google OAuth before linking to an existing account
+        if (
+          account.provider === "google" &&
+          (profile as { email_verified?: boolean } | undefined)?.email_verified === false
+        ) {
+          return "/login?error=UnverifiedEmail";
+        }
+
+        try {
+          await dbConnect();
+          const existingUser = await User.findOne({ email: normalizedEmail })
+            .select("_id")
+            .lean();
+
+          if (!existingUser) {
+            const regSetting = await Setting.findOne({ key: "registration_enabled" }).lean();
+            const registrationOpen = regSetting ? Boolean(regSetting.value) : true;
+            if (!registrationOpen) {
+              return "/login?error=RegistrationClosed";
+            }
+
+            const safeName =
+              typeof user.name === "string" && user.name.trim()
+                ? user.name.trim().slice(0, 100)
+                : normalizedEmail.split("@")[0];
+
+            const newUser = await User.create({
+              name: safeName,
+              email: normalizedEmail,
+              image: typeof user.image === "string" ? user.image : "",
+              roles: ["USER"],
+            });
+
+            try {
+              const firstName = safeName.split(" ")[0] || "there";
+              await Notification.create({
+                type: "PERSONAL",
+                recipient: newUser._id,
+                title: "Welcome to CSwithBS! 🎉",
+                message: `Hi ${firstName}! We're thrilled to have you here. Explore our notes, subjects, and feel free to customize your profile.`,
+                link: `/profile/${newUser._id}`,
+              });
+            } catch (notifError) {
+              console.error("Failed to send social welcome notification:", notifError);
+            }
+          }
+
+          // Normalize email on user object so jwt() lookup always hits the exact DB record
+          user.email = normalizedEmail;
+          return true;
+        } catch (error) {
+          console.error("Error creating user from social login:", error);
+          return false;
+        }
+      }
+      return true;
     },
-    secret: process.env.NEXTAUTH_SECRET,
+
+    async jwt({ token, user, account, trigger, session }) {
+      const mutableToken = token as Record<string, unknown>;
+
+      // Initial sign-in: ALWAYS resolve MongoDB identity for OAuth providers (never keep provider numeric ID)
+      if (user) {
+        const normalizedEmail =
+          typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
+
+        if (
+          account &&
+          (account.provider === "google" || account.provider === "github") &&
+          normalizedEmail
+        ) {
+          await dbConnect();
+          const dbUser = (await User.findOne({ email: normalizedEmail })
+            .select(DB_USER_PROJECTION)
+            .lean()) as DbUserClaims | null;
+          if (dbUser) {
+            applyDbUserToToken(mutableToken, dbUser);
+            return mutableToken as typeof token;
+          }
+          mutableToken.invalidated = true;
+          delete mutableToken.id;
+          mutableToken.roles = [];
+          mutableToken.isPremium = false;
+          return mutableToken as typeof token;
+        }
+
+        // Credentials sign-in (user object already comes from MongoDB authorize())
+        const credUser = user as unknown as {
+          id?: string;
+          name?: string;
+          email?: string;
+          image?: string;
+          roles?: string[];
+          isPremium?: boolean;
+          premiumExpiryDate?: string | null;
+          isCourseRestricted?: boolean;
+          university?: string;
+          semester?: string;
+          year?: string;
+          degree?: string;
+        };
+        mutableToken.id = credUser.id;
+        mutableToken.name = credUser.name;
+        mutableToken.email = normalizedEmail || credUser.email;
+        mutableToken.image = credUser.image || "";
+        mutableToken.picture = credUser.image || "";
+        mutableToken.roles =
+          Array.isArray(credUser.roles) && credUser.roles.length > 0
+            ? credUser.roles
+            : ["USER"];
+        mutableToken.isPremium = Boolean(credUser.isPremium);
+        mutableToken.premiumExpiryDate = credUser.premiumExpiryDate ?? null;
+        mutableToken.isCourseRestricted = Boolean(credUser.isCourseRestricted);
+        mutableToken.university = credUser.university;
+        mutableToken.semester = credUser.semester;
+        mutableToken.year = credUser.year;
+        mutableToken.degree = credUser.degree;
+        mutableToken.invalidated = false;
+        mutableToken.lastSyncedAt = Date.now();
+        return mutableToken as typeof token;
+      }
+
+      if (trigger === "update" && session) {
+        const s = session as { name?: string; image?: string };
+        if (typeof s.name === "string" && s.name.trim()) {
+          mutableToken.name = s.name.trim();
+        }
+        if (s.image !== undefined) {
+          mutableToken.image = s.image;
+          mutableToken.picture = s.image;
+        }
+      }
+
+      // Sync with DB on explicit update() or after 5-minute TTL
+      const SYNC_TTL_MS = 5 * 60 * 1000;
+      const needsSync =
+        trigger === "update" ||
+        !mutableToken.id ||
+        !mutableToken.lastSyncedAt ||
+        Date.now() - Number(mutableToken.lastSyncedAt) > SYNC_TTL_MS;
+
+      const tokenEmail =
+        typeof mutableToken.email === "string"
+          ? mutableToken.email.trim().toLowerCase()
+          : "";
+
+      if (tokenEmail && needsSync) {
+        await dbConnect();
+        const dbUser = (await User.findOne({ email: tokenEmail })
+          .select(DB_USER_PROJECTION)
+          .lean()) as DbUserClaims | null;
+        if (dbUser) {
+          applyDbUserToToken(mutableToken, dbUser);
+        } else {
+          // Safe NextAuth v4 invalidation flag (avoids non-standard `return null`)
+          mutableToken.invalidated = true;
+          delete mutableToken.id;
+          mutableToken.roles = [];
+          mutableToken.isPremium = false;
+          mutableToken.premiumExpiryDate = null;
+          mutableToken.isCourseRestricted = true;
+        }
+      }
+
+      return mutableToken as typeof token;
+    },
+
+    async session({ session, token }) {
+      const t = token as Record<string, unknown>;
+      if (t.invalidated || !t.id) {
+        return {
+          ...session,
+          user: undefined,
+          error: "SessionInvalidated",
+        } as unknown as typeof session;
+      }
+
+      if (session?.user) {
+        const u = session.user as Record<string, unknown>;
+        if (typeof t.name === "string" && t.name) u.name = t.name;
+        u.image =
+          (typeof t.image === "string" && t.image) ||
+          (typeof t.picture === "string" && t.picture) ||
+          (typeof u.image === "string" ? u.image : "");
+        u.id = t.id;
+        u.roles = Array.isArray(t.roles) ? t.roles : ["USER"];
+        u.isPremium = Boolean(t.isPremium);
+        u.premiumExpiryDate = t.premiumExpiryDate ?? null;
+        u.isCourseRestricted = Boolean(t.isCourseRestricted);
+        u.university = t.university;
+        u.semester = t.semester;
+        u.year = t.year;
+        u.degree = t.degree;
+      }
+      return session;
+    },
+  },
+  secret: process.env.NEXTAUTH_SECRET,
 };
 
 const handler = NextAuth(authOptions);

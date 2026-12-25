@@ -8,6 +8,7 @@ import cloudinary from "@/lib/cloudinary";
 import { getSiteSettings } from "@/lib/settings";
 import {
   getPaymentReferenceCode,
+  hasActiveProAccess,
   parseProPaymentConfig,
 } from "@/lib/pro-settings";
 
@@ -142,17 +143,20 @@ export async function POST(req: Request) {
 
     await dbConnect();
     const dbUser = await User.findById(sessionUser.id)
-      .select("isPremium roles")
+      .select("isPremium roles premiumExpiryDate")
       .lean();
     if (!dbUser) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
     if (
-      dbUser.isPremium ||
-      (Array.isArray(dbUser.roles) && dbUser.roles.includes("PREMIUM"))
+      hasActiveProAccess({
+        isPremium: dbUser.isPremium,
+        roles: dbUser.roles as string[],
+        premiumExpiryDate: dbUser.premiumExpiryDate,
+      })
     ) {
       return NextResponse.json(
-        { error: "Your account already has Lifetime PRO access." },
+        { error: "Your account already has active PRO access." },
         { status: 400 },
       );
     }

@@ -83,7 +83,15 @@ export function LessonClientWrapper({
     fetch(`/api/courses/lesson-access?noteId=${encodeURIComponent(noteMeta._id)}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (!data || cancelled) return;
+        if (cancelled) return;
+        if (!data) {
+          setAccessState((prev) => ({
+            ...prev,
+            loaded: true,
+            isRestrictedForUser: true,
+          }));
+          return;
+        }
         setAccessState({
           loaded: true,
           isRestrictedForUser: Boolean(data.isRestrictedForUser),
@@ -94,7 +102,15 @@ export function LessonClientWrapper({
           resources: Array.isArray(data.resources) ? data.resources : publicResources,
         });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) {
+          setAccessState((prev) => ({
+            ...prev,
+            loaded: true,
+            isRestrictedForUser: true,
+          }));
+        }
+      });
 
     return () => {
       cancelled = true;

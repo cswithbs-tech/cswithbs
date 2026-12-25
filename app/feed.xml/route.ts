@@ -3,19 +3,14 @@ import dbConnect from '@/lib/db';
 import Post from '@/models/Post';
 import Category from '@/models/Category';
 import User from '@/models/User';
+import { buildPublishedFilter } from '@/lib/publication';
 
 export const revalidate = 3600;
 
 export async function GET() {
   await dbConnect();
 
-  const now = new Date();
-  const publishedFilter = {
-      $or: [
-        { status: "published" },
-        { status: "scheduled", scheduledPublishDate: { $lte: now } },
-      ],
-  };
+  const publishedFilter = buildPublishedFilter();
 
   const posts = await Post.find({ 
     ...publishedFilter,
@@ -39,7 +34,6 @@ export async function GET() {
     updated: posts[0] ? new Date(posts[0].createdAt) : new Date(),
     generator: "Feed for Node.js",
     feedLinks: {
-      json: "https://www.cswithbs.com/api/feed/json",
       atom: "https://www.cswithbs.com/feed.xml"
     },
     author: {

@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Comment from '@/models/Comment';
@@ -45,7 +46,9 @@ export async function DELETE(req: Request) {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
 
-    if (!id) return NextResponse.json({ error: 'ID required' }, { status: 400 });
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: 'Valid ID required' }, { status: 400 });
+    }
 
     await dbConnect();
     await Comment.findByIdAndDelete(id);
@@ -63,10 +66,13 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
 
-    const { id, status } = await req.json();
+    const body = await req.json().catch(() => ({}));
+    const id = typeof body?.id === 'string' ? body.id : '';
+    const status = typeof body?.status === 'string' ? body.status : '';
+    const ALLOWED_COMMENT_STATUSES = new Set(['approved', 'pending', 'rejected', 'spam']);
 
-    if (!id || !status) {
-      return NextResponse.json({ error: 'ID and Status required' }, { status: 400 });
+    if (!id || !mongoose.Types.ObjectId.isValid(id) || !ALLOWED_COMMENT_STATUSES.has(status)) {
+      return NextResponse.json({ error: 'Valid ID and Status required' }, { status: 400 });
     }
 
     await dbConnect();

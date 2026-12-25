@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { NextResponse } from "next/server";
 import dbConnect from "@/lib/db";
 import Note from "@/models/Note";
@@ -5,7 +6,7 @@ import { checkRateLimit, getClientIp } from "@/lib/security";
 
 export async function POST(
   request: Request,
-  { params }: { params: Promise<{ id: string }> }
+  { params }: { params: Promise<{ id: string }> },
 ) {
   try {
     const ip = getClientIp(request);
@@ -15,13 +16,23 @@ export async function POST(
     }
 
     const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "Invalid note ID" }, { status: 400 });
+    }
+
     await dbConnect();
-    
-    // Increment the views by 1
-    const note = await Note.findByIdAndUpdate(
-      id,
+
+    const now = new Date();
+    const note = await Note.findOneAndUpdate(
+      {
+        _id: id,
+        $or: [
+          { status: "published" },
+          { status: "scheduled", scheduledPublishDate: { $lte: now } },
+        ],
+      },
       { $inc: { views: 1 } },
-      { new: true }
+      { new: true, projection: { views: 1 } },
     ).lean();
 
     if (!note) {
@@ -29,7 +40,11 @@ export async function POST(
     }
 
     return NextResponse.json({ success: true, views: note.views });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error("Note view increment error:", error);
+    return NextResponse.json(
+      { error: "Failed to record note view" },
+      { status: 500 },
+    );
   }
 }

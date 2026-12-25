@@ -1,19 +1,15 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
-import dbConnect from "@/lib/db";
-import PaymentOrder from "@/models/PaymentOrder";
-import PaymentRequest from "@/models/PaymentRequest";
-import User from "@/models/User";
-import Notification from "@/models/Notification";
+import { getRazorpayMode } from "@/lib/pro-settings";
 import {
   RAZORPAY_ORDER_ID_REGEX,
   RAZORPAY_PAYMENT_ID_REGEX,
-  validateRazorpayRemoteEntities,
   verifyRazorpaySignature,
   type RazorpayRemoteOrder,
   type RazorpayRemotePayment,
 } from "@/lib/razorpay-verify";
+import { fulfillRazorpayOrder } from "@/lib/payment-fulfillment";
 
 export const dynamic = "force-dynamic";
 
@@ -85,73 +81,20 @@ export async function POST(req: Request) {
       );
     }
 
-    await dbConnect();
-
-    const userId = String(sessionUser.id);
-    const normalizedPaymentId = paymentId.toUpperCase();
-
-    // 1. Verify order exists in our DB and belongs to this exact authenticated user
-    const orderDoc = await PaymentOrder.findOne({ orderId }).lean();
-    if (!orderDoc) {
-      return NextResponse.json(
-        { error: "Order not found or was not created by this platform." },
-        { status: 404 },
-      );
-    }
-
-    if (String(orderDoc.user) !== userId) {
-      return NextResponse.json(
-        { error: "This order does not belong to your account." },
-        { status: 403 },
-      );
-    }
-
-    // Idempotency: if already marked paid for this exact user/order/payment, ensure PRO is actually active
-    if (orderDoc.status === "paid") {
-      if (orderDoc.paymentId === paymentId) {
-        const dbUser = await User.findById(userId).select("isPremium roles").lean();
-        if (dbUser && !dbUser.isPremium) {
-          await User.findByIdAndUpdate(userId, {
-            $set: { isPremium: true, premiumExpiryDate: null },
-            $addToSet: { roles: "PREMIUM" },
-          });
-        }
-        return NextResponse.json({
-          success: true,
-          alreadyVerified: true,
-          message: "Payment already verified! Your Lifetime PRO access is active.",
-          paymentId,
-        });
-      }
-      return NextResponse.json(
-        { error: "This order has already been settled with a different payment." },
-        { status: 409 },
-      );
-    }
-
-    // 2. Reject any payment ID that has already been redeemed
-    const existingPayment = await PaymentRequest.findOne({
-      utrNumber: normalizedPaymentId,
-    }).lean();
-    if (existingPayment) {
-      return NextResponse.json(
-        { error: "This payment ID has already been redeemed." },
-        { status: 409 },
-      );
-    }
-
-    // 3. Independently verify order & payment state directly against Razorpay's API
+    // Independently fetch order & payment from Razorpay API with timeout
     const authHeader = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
     const [orderRes, paymentRes] = await Promise.all([
       fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`, {
         headers: { Authorization: `Basic ${authHeader}` },
         cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
       }),
       fetch(
         `https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`,
         {
           headers: { Authorization: `Basic ${authHeader}` },
           cache: "no-store",
+          signal: AbortSignal.timeout(10_000),
         },
       ),
     ]);
@@ -166,98 +109,39 @@ export async function POST(req: Request) {
     const remoteOrder = (await orderRes.json()) as RazorpayRemoteOrder;
     const remotePayment = (await paymentRes.json()) as RazorpayRemotePayment;
 
-    const remoteCheck = validateRazorpayRemoteEntities({
-      order: remoteOrder,
-      payment: remotePayment,
-      expectedOrderId: orderId,
-      expectedPaymentId: paymentId,
-      expectedUserId: userId,
-      expectedAmountPaise: Number(orderDoc.expectedAmountPaise),
-      expectedCurrency: String(orderDoc.currency || "INR"),
-    });
-
-    if (!remoteCheck.ok) {
+    if (remoteOrder.id !== orderId || remotePayment.id !== paymentId || remotePayment.order_id !== orderId) {
       return NextResponse.json(
-        { error: remoteCheck.error },
-        { status: remoteCheck.status },
+        { error: "Payment does not match the specified order." },
+        { status: 400 },
       );
     }
 
-    // 4. Atomically claim the order so concurrent duplicate requests cannot double-activate
-    const claimedOrder = await PaymentOrder.findOneAndUpdate(
-      { orderId, user: userId, status: "created" },
-      {
-        $set: {
-          status: "paid",
-          paymentId,
-          paidAt: new Date(),
-        },
-      },
-      { new: true },
-    ).lean();
+    const result = await fulfillRazorpayOrder({
+      orderId,
+      paymentId,
+      amountPaise: Number(remotePayment.amount),
+      currency: String(remotePayment.currency || ""),
+      paymentStatus: String(remotePayment.status || ""),
+      activeMode: getRazorpayMode(keyId),
+      source: "verify",
+      actorUserId: String(sessionUser.id),
+      remoteOrderUserId: String(remoteOrder.notes?.userId || ""),
+    });
 
-    if (!claimedOrder) {
-      const latestOrder = await PaymentOrder.findOne({ orderId }).lean();
-      if (
-        latestOrder?.status === "paid" &&
-        String(latestOrder.user) === userId &&
-        latestOrder.paymentId === paymentId
-      ) {
-        return NextResponse.json({
-          success: true,
-          alreadyVerified: true,
-          message: "Payment already verified! Your Lifetime PRO access is active.",
-          paymentId,
-        });
-      }
+    if (!result.ok) {
       return NextResponse.json(
-        { error: "Payment order was already processed." },
-        { status: 409 },
+        { error: result.error, code: result.code },
+        { status: result.status },
       );
     }
-
-    // 5. Record PaymentRequest (unique utrNumber enforces single redemption across all accounts)
-    try {
-      await PaymentRequest.create({
-        user: userId,
-        method: "razorpay_checkout",
-        amountLabel: orderDoc.amountLabel,
-        utrNumber: normalizedPaymentId,
-        note: `Order ID: ${orderId}`,
-        status: "approved",
-        adminNote: "Auto-verified via Razorpay Checkout",
-        reviewedBy: "Razorpay Auto-Verify",
-        reviewedAt: new Date(),
-      });
-    } catch (createErr: unknown) {
-      const mongoErr = createErr as { code?: number };
-      if (mongoErr?.code === 11000) {
-        return NextResponse.json(
-          { error: "This payment ID has already been redeemed." },
-          { status: 409 },
-        );
-      }
-      throw createErr;
-    }
-
-    // 6. Grant Lifetime PRO permanently & send one welcome notification
-    await User.findByIdAndUpdate(userId, {
-      $set: { isPremium: true, premiumExpiryDate: null },
-      $addToSet: { roles: "PREMIUM" },
-    });
-
-    await Notification.create({
-      type: "PERSONAL",
-      recipient: userId,
-      title: "Welcome to CSwithBS Lifetime PRO!",
-      message: `Your Razorpay payment (${paymentId}) has been verified automatically. Your permanent PRO access is now active.`,
-      link: "/courses",
-    });
 
     return NextResponse.json({
       success: true,
-      message: "Payment verified! Welcome to CSwithBS Lifetime PRO.",
-      paymentId,
+      alreadyVerified: result.alreadyFulfilled,
+      message: result.alreadyFulfilled
+        ? "Payment already verified! Your Lifetime PRO access is active."
+        : "Payment verified! Welcome to CSwithBS Lifetime PRO.",
+      paymentId: result.paymentId,
     });
   } catch (error) {
     console.error("Razorpay verification error:", error);

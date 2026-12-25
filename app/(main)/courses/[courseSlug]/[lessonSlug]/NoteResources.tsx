@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useToast } from "@/app/context/ToastContext";
 import {
   FileText,
@@ -39,6 +39,7 @@ export function NoteResources({
   const [downloadingUrl, setDownloadingUrl] = useState<string | null>(null);
   const [downloadSuccessUrl, setDownloadSuccessUrl] = useState<string | null>(null);
   const router = useRouter();
+  const pathname = usePathname();
   const { showToast } = useToast();
 
   const handlePremiumClick = async () => {
@@ -170,7 +171,7 @@ export function NoteResources({
               <div className="flex items-center gap-2 self-end sm:self-center shrink-0 pt-1 sm:pt-0">
                 {isLockedByAuth ? (
                   <Link
-                    href={`/login?callbackUrl=${encodeURIComponent(typeof window !== "undefined" ? window.location.pathname : "")}`}
+                    href={`/login?callbackUrl=${encodeURIComponent(pathname || "/courses")}`}
                     className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white/10 light:bg-surface-elevated hover:bg-white/15 light:hover:bg-border/50 text-zinc-200 light:text-foreground hover:text-white border border-white/10 light:border-border flex items-center gap-1.5 transition-all shadow-sm"
                   >
                     <Lock className="w-3.5 h-3.5 text-zinc-400 light:text-muted" />
@@ -189,7 +190,7 @@ export function NoteResources({
                   <>
                     {/* Preview Button (Opens in new tab) */}
                     <a
-                      href={res.url}
+                      href={/^https?:\/\//i.test(res.url || "") || (res.url || "").startsWith("/") ? res.url : "#"}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-300 light:text-foreground hover:text-white light:hover:text-foreground bg-white/5 light:bg-surface-elevated hover:bg-white/10 light:hover:bg-border/60 border border-white/10 light:border-border flex items-center gap-1.5 transition-all"

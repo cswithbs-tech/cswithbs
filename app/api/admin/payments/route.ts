@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import dbConnect from "@/lib/db";
 import PaymentRequest from "@/models/PaymentRequest";
-import { getPaymentReferenceCode } from "@/lib/pro-settings";
+import { getPaymentReferenceCode, hasActiveProAccess } from "@/lib/pro-settings";
 import "@/models/User";
 
 export const dynamic = "force-dynamic";
@@ -77,7 +77,10 @@ export async function GET(req: Request) {
               name: userObj.name || "Unknown User",
               email: userObj.email || "",
               image: userObj.image || "",
-              isPremium: Boolean(userObj.isPremium),
+              isPremium: hasActiveProAccess({
+                isPremium: userObj.isPremium,
+                roles: userObj.roles,
+              }),
             }
           : null,
       };

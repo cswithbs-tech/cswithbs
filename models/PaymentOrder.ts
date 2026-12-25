@@ -1,5 +1,12 @@
 import mongoose, { Schema, Document } from "mongoose";
 
+export type PaymentOrderStatus =
+  | "created"
+  | "processing"
+  | "fulfilled"
+  | "paid" // legacy status kept for backwards compatibility
+  | "failed";
+
 export interface IPaymentOrder extends Document {
   orderId: string;
   user: mongoose.Types.ObjectId;
@@ -7,9 +14,13 @@ export interface IPaymentOrder extends Document {
   amountLabel: string;
   currency: string;
   mode: "test" | "live";
-  status: "created" | "paid" | "failed";
+  status: PaymentOrderStatus;
   paymentId?: string;
+  attempts: number;
+  lastError?: string;
   paidAt?: Date | null;
+  fulfilledAt?: Date | null;
+  notificationSentAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -21,7 +32,6 @@ const PaymentOrderSchema = new Schema<IPaymentOrder>(
       required: true,
       trim: true,
       unique: true,
-      index: true,
     },
     user: {
       type: Schema.Types.ObjectId,
@@ -52,7 +62,7 @@ const PaymentOrderSchema = new Schema<IPaymentOrder>(
     },
     status: {
       type: String,
-      enum: ["created", "paid", "failed"],
+      enum: ["created", "processing", "fulfilled", "paid", "failed"],
       default: "created",
       index: true,
     },
@@ -61,7 +71,24 @@ const PaymentOrderSchema = new Schema<IPaymentOrder>(
       default: undefined,
       trim: true,
     },
+    attempts: {
+      type: Number,
+      default: 0,
+    },
+    lastError: {
+      type: String,
+      default: "",
+      maxlength: 240,
+    },
     paidAt: {
+      type: Date,
+      default: null,
+    },
+    fulfilledAt: {
+      type: Date,
+      default: null,
+    },
+    notificationSentAt: {
       type: Date,
       default: null,
     },

@@ -62,15 +62,22 @@ export function pickAllowedFields<T extends Record<string, unknown>>(
 }
 
 /**
- * Extracts the client IP address from standard proxy / Vercel / Cloudflare headers.
+ * Extracts the client IP address from platform-verified headers.
+ * Only honors `cf-connecting-ip` when `TRUST_CF_HEADERS=true` so attackers
+ * on non-Cloudflare hosting cannot spoof it to bypass rate limits.
  */
 export function getClientIp(request: Request): string {
-  const cfIp = request.headers.get("cf-connecting-ip");
-  if (cfIp) return cfIp.trim();
+  if (process.env.TRUST_CF_HEADERS === "true") {
+    const cfIp = request.headers.get("cf-connecting-ip");
+    if (cfIp) return cfIp.trim();
+  }
   const realIp = request.headers.get("x-real-ip");
   if (realIp) return realIp.trim();
   const forwardedFor = request.headers.get("x-forwarded-for");
-  if (forwardedFor) return forwardedFor.split(",")[0].trim();
+  if (forwardedFor) {
+    const parts = forwardedFor.split(",").map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[0];
+  }
   return "127.0.0.1";
 }
 

@@ -69,6 +69,9 @@ const PostSchema: Schema = new Schema(
 );
 
 PostSchema.index({ status: 1, scheduledPublishDate: 1, createdAt: -1 });
+PostSchema.index({ category: 1, status: 1, createdAt: -1 });
+PostSchema.index({ author: 1, status: 1, createdAt: -1 });
+PostSchema.index({ status: 1, views: -1 });
 
 // Prevent overwrite model error in development
 export default mongoose.models.Post ||
