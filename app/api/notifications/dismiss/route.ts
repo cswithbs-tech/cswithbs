@@ -25,7 +25,8 @@ export async function PATCH(req: Request) {
     });
 
     return NextResponse.json({ message: 'Dismissed successfully' });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error('POST /api/notifications/dismiss failed:', error);
+    return NextResponse.json({ error: 'Failed to dismiss notification' }, { status: 500 });
   }
 }

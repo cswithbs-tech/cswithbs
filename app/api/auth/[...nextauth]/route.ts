@@ -142,12 +142,50 @@ export const authOptions: NextAuthOptions = {
           return "/login?error=OAuthEmailMissing";
         }
 
-        // Require verified email on Google OAuth before linking to an existing account
-        if (
-          account.provider === "google" &&
-          (profile as { email_verified?: boolean } | undefined)?.email_verified === false
-        ) {
-          return "/login?error=UnverifiedEmail";
+        // Require verified email evidence on OAuth providers before creating or linking accounts
+        if (account.provider === "google") {
+          const emailVerified = (profile as { email_verified?: unknown } | undefined)?.email_verified;
+          if (emailVerified !== true) {
+            return "/login?error=UnverifiedEmail";
+          }
+        }
+
+        if (account.provider === "github") {
+          if (!account.access_token) {
+            return "/login?error=UnverifiedEmail";
+          }
+          try {
+            const emailRes = await fetch("https://api.github.com/user/emails", {
+              headers: {
+                Authorization: `Bearer ${account.access_token}`,
+                Accept: "application/vnd.github+json",
+                "User-Agent": "cswithbs",
+              },
+              cache: "no-store",
+            });
+            if (!emailRes.ok) {
+              return "/login?error=UnverifiedEmail";
+            }
+            const emails = (await emailRes.json()) as Array<{
+              email?: string;
+              verified?: boolean;
+              primary?: boolean;
+            }>;
+            const isVerified =
+              Array.isArray(emails) &&
+              emails.some(
+                (entry) =>
+                  typeof entry.email === "string" &&
+                  entry.email.trim().toLowerCase() === normalizedEmail &&
+                  entry.verified === true,
+              );
+            if (!isVerified) {
+              return "/login?error=UnverifiedEmail";
+            }
+          } catch (verifyError) {
+            console.error("Failed to verify GitHub email:", verifyError);
+            return "/login?error=UnverifiedEmail";
+          }
         }
 
         try {

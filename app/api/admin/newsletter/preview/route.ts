@@ -30,7 +30,7 @@ export async function POST(req: Request) {
   } catch (error: any) {
     console.error("Preview generation error:", error);
     return NextResponse.json(
-      { error: error.message || "Failed to generate preview" },
+      { error: "Failed to generate preview" },
       { status: 500 }
     );
   }

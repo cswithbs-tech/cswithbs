@@ -34,7 +34,7 @@ export async function DELETE() {
 
     return NextResponse.json({ message: 'Account deleted successfully' });
   } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : 'Failed to delete account';
-    return NextResponse.json({ error: msg }, { status: 500 });
+    console.error('DELETE /api/user/delete failed:', error);
+    return NextResponse.json({ error: 'Failed to delete account' }, { status: 500 });
   }
 }

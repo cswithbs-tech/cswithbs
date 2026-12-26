@@ -24,8 +24,9 @@ export async function GET() {
       .limit(50);
       
     return NextResponse.json({ notifications });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error('GET /api/admin/announcements failed:', error);
+    return NextResponse.json({ error: 'Failed to load announcements' }, { status: 500 });
   }
 }
 
@@ -62,8 +63,9 @@ export async function POST(req: Request) {
       message: 'Announcement broadcasted successfully!',
       notification: newNotification
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error('POST /api/admin/announcements failed:', error);
+    return NextResponse.json({ error: 'Failed to create announcement' }, { status: 500 });
   }
 }
 
@@ -109,7 +111,8 @@ export async function DELETE(req: Request) {
     }
 
     return NextResponse.json({ error: 'No notifications specified for deletion' }, { status: 400 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error('DELETE /api/admin/announcements failed:', error);
+    return NextResponse.json({ error: 'Failed to delete announcements' }, { status: 500 });
   }
 }

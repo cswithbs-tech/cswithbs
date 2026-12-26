@@ -11,10 +11,15 @@ import Note from '@/models/Note';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import { normalizeCountry } from '@/lib/country';
+import { CUSTOM_TRACKING_ENABLED, disabledFeatureResponse } from '@/lib/features';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
+  if (!CUSTOM_TRACKING_ENABLED) {
+    return disabledFeatureResponse('Custom Visitor Tracking');
+  }
+
   try {
     const session = await getServerSession(authOptions);
     const userRoles = (session?.user as any)?.roles || [];

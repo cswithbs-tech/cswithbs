@@ -28,7 +28,8 @@ export async function POST() {
     });
 
     return NextResponse.json({ message: 'All notifications marked as read' });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error('POST /api/notifications/mark-all failed:', error);
+    return NextResponse.json({ error: 'Failed to mark notifications as read' }, { status: 500 });
   }
 }

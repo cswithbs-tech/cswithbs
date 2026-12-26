@@ -78,6 +78,7 @@ export async function POST(request: Request) {
         if (error.code === 11000) {
             return NextResponse.json({ error: 'Subject name must be unique.' }, { status: 409 });
         }
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        console.error('POST /api/writers-hub/subjects failed:', error);
+        return NextResponse.json({ error: 'Failed to create subject' }, { status: 500 });
     }
 }

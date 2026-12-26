@@ -16,7 +16,8 @@ export async function GET() {
     }
 
     return NextResponse.json(activePoster);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error('GET /api/posters/active failed:', error);
+    return NextResponse.json({ error: 'Failed to load active poster' }, { status: 500 });
   }
 }

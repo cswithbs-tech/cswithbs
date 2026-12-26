@@ -30,8 +30,9 @@ export async function GET(request: Request) {
       .lean();
 
     return NextResponse.json({ chapters });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error('GET /api/writers-hub/chapters failed:', error);
+    return NextResponse.json({ error: 'Failed to load chapters' }, { status: 500 });
   }
 }
 
@@ -85,6 +86,7 @@ export async function POST(request: Request) {
     if (error.code === 11000) {
       return NextResponse.json({ error: "Slug must be unique" }, { status: 409 });
     }
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error('POST /api/writers-hub/chapters failed:', error);
+    return NextResponse.json({ error: 'Failed to create chapter' }, { status: 500 });
   }
 }

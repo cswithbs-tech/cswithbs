@@ -681,17 +681,16 @@ export default function SettingsPage() {
               </div>
 
               <div className="space-y-1.5 pt-4 border-t border-zinc-800/50">
-                <label className="block text-xs font-medium text-zinc-500 uppercase tracking-wider">Google Analytics ID</label>
-                <input
-                  type="text"
-                  value={formState.ga_measurement_id || ""}
-                  onChange={(e) => handleChange("ga_measurement_id", e.target.value)}
-                  placeholder="G-XXXXXXXXXX"
-                  className="w-full bg-black/50 border border-zinc-700 rounded-lg px-4 py-2 text-sm text-zinc-200 focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/50 transition-all font-mono"
-                />
+                <label className="block text-xs font-medium text-zinc-500 uppercase tracking-wider">Google Tag Manager</label>
+                <div className="w-full bg-black/40 border border-zinc-800 rounded-lg px-4 py-2.5 text-sm text-zinc-400 flex items-center justify-between gap-3">
+                  <span>Configured in code (hard-coded in <code className="text-zinc-300 font-mono text-xs">app/layout.tsx</code>)</span>
+                  <span className="font-mono text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded">
+                    GTM-TNZK4B27
+                  </span>
+                </div>
               </div>
             </div>
-            <AuditTrail keys={["public_indexing", "ga_measurement_id"]} />
+            <AuditTrail keys={["public_indexing"]} />
           </div>
         )}
 

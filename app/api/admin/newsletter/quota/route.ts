@@ -134,7 +134,7 @@ export async function GET() {
   } catch (error: any) {
     console.error("Error fetching Resend quota:", error);
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: "Failed to fetch newsletter quota" },
       { status: 500 }
     );
   }

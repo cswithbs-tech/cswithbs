@@ -39,7 +39,8 @@ export async function GET(req: Request) {
       .lean();
       
     return NextResponse.json({ users });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error('GET /api/admin/users/search failed:', error);
+    return NextResponse.json({ error: 'Failed to search users' }, { status: 500 });
   }
 }

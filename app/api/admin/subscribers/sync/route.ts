@@ -113,7 +113,7 @@ export async function POST() {
   } catch (error: any) {
     console.error('Subscriber sync error:', error);
     return NextResponse.json(
-      { error: error.message || 'Failed to sync subscribers' },
+      { error: 'Failed to sync subscribers' },
       { status: 500 }
     );
   }

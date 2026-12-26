@@ -43,8 +43,9 @@ export async function GET() {
     const unreadCount = formatted.filter(n => !n.isRead).length;
 
     return NextResponse.json({ notifications: formatted, unreadCount });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error('GET /api/notifications failed:', error);
+    return NextResponse.json({ error: 'Failed to load notifications' }, { status: 500 });
   }
 }
 
@@ -69,7 +70,8 @@ export async function PATCH(req: Request) {
     });
 
     return NextResponse.json({ message: 'Marked as read' });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error('PATCH /api/notifications failed:', error);
+    return NextResponse.json({ error: 'Failed to update notification' }, { status: 500 });
   }
 }

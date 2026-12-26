@@ -13,21 +13,30 @@ export const revalidate = 3600;
 export const dynamicParams = true;
 
 export async function generateStaticParams() {
-  await dbConnect();
-  const items = await Collaboration.find({ status: "published" })
-    .select("slug")
-    .lean();
+  if (process.env.SKIP_DB_STATIC_PARAMS === "true") {
+    return [];
+  }
 
-  return (items as Array<{ slug?: string }>)
-    .filter((item) => Boolean(item.slug))
-    .map((item) => ({ slug: item.slug! }));
+  try {
+    await dbConnect();
+    const items = await Collaboration.find({ status: "published" })
+      .select("slug")
+      .lean();
+
+    return (items as Array<{ slug?: string }>)
+      .filter((item) => Boolean(item.slug))
+      .map((item) => ({ slug: item.slug! }));
+  } catch (error) {
+    console.error("Failed to generate static params for collaborations:", error);
+    return [];
+  }
 }
 
 export async function generateMetadata(props: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const params = await props.params;
   await dbConnect();
   
-  const data = await Collaboration.findOne({ slug: params.slug }).lean();
+  const data = await Collaboration.findOne({ slug: params.slug, status: "published" }).lean();
   
   if (!data) return { title: "Not Found" };
   
@@ -49,7 +58,7 @@ export default async function CollaborationDetailPage(props: { params: Promise<{
   
   if (typeof UserModel === "undefined") {}
 
-  const dataRaw = await Collaboration.findOne({ slug: params.slug })
+  const dataRaw = await Collaboration.findOne({ slug: params.slug, status: "published" })
     .populate("student", "name email image username")
     .populate("coAuthors", "name username image")
     .lean();

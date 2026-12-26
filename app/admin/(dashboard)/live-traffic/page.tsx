@@ -17,8 +17,19 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { format } from "date-fns";
+import { CUSTOM_TRACKING_ENABLED } from "@/lib/feature-flags";
+import TrackingDisabledView from "@/app/components/TrackingDisabledView";
 
 export default function LiveTrafficPage() {
+  if (!CUSTOM_TRACKING_ENABLED) {
+    return (
+      <TrackingDisabledView title="Live Traffic Feed is Paused" />
+    );
+  }
+  return <LiveTrafficPageContent />;
+}
+
+function LiveTrafficPageContent() {
   const [visitors, setVisitors] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   

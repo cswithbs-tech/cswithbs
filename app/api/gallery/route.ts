@@ -63,7 +63,8 @@ export async function POST(request: Request) {
         revalidatePath('/gallery');
 
         return NextResponse.json(newGalleryItem, { status: 201 });
-    } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch (error) {
+        console.error('POST /api/gallery failed:', error);
+        return NextResponse.json({ error: 'Failed to create gallery item' }, { status: 500 });
     }
 }

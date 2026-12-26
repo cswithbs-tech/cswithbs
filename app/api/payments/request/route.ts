@@ -28,6 +28,8 @@ const ALLOWED_IMAGE_TYPES = new Set([
   "image/avif",
 ]);
 const MAX_SCREENSHOT_BYTES = 4 * 1024 * 1024;
+const MAX_MULTIPART_REQUEST_BYTES = 5 * 1024 * 1024;
+const MAX_JSON_REQUEST_BYTES = 16 * 1024;
 const MAX_REQUESTS_PER_24H = 3;
 const UTR_REGEX = /^[A-Z0-9]{10,22}$/;
 
@@ -122,6 +124,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  let uploadedPublicId: string | null = null;
+
   try {
     const session = await getServerSession(authOptions);
     const sessionUser = session?.user as SessionUser | undefined;
@@ -191,6 +195,24 @@ export async function POST(req: Request) {
     }
 
     const contentType = req.headers.get("content-type") || "";
+    const contentLengthHeader = req.headers.get("content-length");
+    if (contentLengthHeader) {
+      const contentLength = Number(contentLengthHeader);
+      const maxRequestBytes = contentType.includes("multipart/form-data")
+        ? MAX_MULTIPART_REQUEST_BYTES
+        : MAX_JSON_REQUEST_BYTES;
+      if (Number.isFinite(contentLength) && contentLength > maxRequestBytes) {
+        return NextResponse.json(
+          {
+            error: contentType.includes("multipart/form-data")
+              ? "Screenshot upload request is too large (max 4 MB)."
+              : "Request payload is too large.",
+          },
+          { status: 413 },
+        );
+      }
+    }
+
     let utrNumber = "";
     let note = "";
     let screenshotUrl = "";
@@ -268,7 +290,7 @@ export async function POST(req: Request) {
         );
       }
 
-      const uploaded = await new Promise<{ secure_url: string }>(
+      const uploaded = await new Promise<{ secure_url: string; public_id: string }>(
         (resolve, reject) => {
           cloudinary.uploader
             .upload_stream(
@@ -277,10 +299,13 @@ export async function POST(req: Request) {
                 resource_type: "image",
               },
               (err, result) => {
-                if (err || !result?.secure_url) {
+                if (err || !result?.secure_url || !result?.public_id) {
                   reject(err || new Error("Upload failed"));
                 } else {
-                  resolve({ secure_url: result.secure_url });
+                  resolve({
+                    secure_url: result.secure_url,
+                    public_id: result.public_id,
+                  });
                 }
               },
             )
@@ -288,6 +313,7 @@ export async function POST(req: Request) {
         },
       );
       screenshotUrl = uploaded.secure_url;
+      uploadedPublicId = uploaded.public_id;
     }
 
     const referenceCode = getPaymentReferenceCode(sessionUser.id);
@@ -302,6 +328,8 @@ export async function POST(req: Request) {
       note,
       status: "pending",
     });
+
+    uploadedPublicId = null;
 
     return NextResponse.json(
       {
@@ -323,6 +351,15 @@ export async function POST(req: Request) {
       { status: 201 },
     );
   } catch (error: unknown) {
+    if (uploadedPublicId) {
+      try {
+        await cloudinary.uploader.destroy(uploadedPublicId, {
+          resource_type: "image",
+        });
+      } catch (cleanupError) {
+        console.error("Failed to clean up orphaned payment screenshot:", cleanupError);
+      }
+    }
     const mongoError = error as { code?: number; keyPattern?: Record<string, number> };
     if (mongoError?.code === 11000) {
       const isPendingDup = Boolean(mongoError.keyPattern?.user);

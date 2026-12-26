@@ -9,7 +9,7 @@ import { ThemeProvider } from "./context/ThemeContext";
 import ClientTracker from "./components/ClientTracker";
 import MaintenanceGate from "./components/MaintenanceGate";
 import { getSiteSettings } from "@/lib/settings";
-import { GoogleAnalytics } from "@next/third-parties/google";
+import { GoogleTagManager } from "@next/third-parties/google";
 import { GlobalNotificationObserver } from "./components/GlobalNotificationObserver";
 import ProgressBarProvider from "./components/ProgressBarProvider";
 import { Analytics } from "@vercel/analytics/next";
@@ -58,14 +58,13 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
+const GTM_ID = "GTM-TNZK4B27";
+
 export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const config = await getSiteSettings();
-  const gaId = (config.ga_measurement_id as string) || "";
-
   const themeInitScript = `(function(){try{var p=location.pathname||'';if(p.startsWith('/admin')||p.startsWith('/writers-hub')){document.documentElement.dataset.theme='dark';return;}var t=localStorage.getItem('cswithbs_theme');document.documentElement.dataset.theme=(t==='light')?'light':'dark';}catch(e){document.documentElement.dataset.theme='dark';}})();`;
 
   return (
@@ -76,8 +75,16 @@ export default async function RootLayout({
       <body
         className={`${inter.variable} ${outfit.variable} ${jetbrainsMono.variable} ${lora.variable} antialiased font-sans bg-background text-foreground`}
       >
+        <noscript>
+          <iframe
+            src={`https://www.googletagmanager.com/ns.html?id=${GTM_ID}`}
+            height="0"
+            width="0"
+            style={{ display: "none", visibility: "hidden" }}
+          />
+        </noscript>
+        <GoogleTagManager gtmId={GTM_ID} />
         <Analytics />
-        {gaId && <GoogleAnalytics gaId={gaId} />}
         <ProgressBarProvider />
         <ThemeProvider>
           <AuthProvider>

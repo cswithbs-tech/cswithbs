@@ -28,7 +28,11 @@ function sanitizeFilename(name: string): string {
   return base.replace(/[^\w.\- ()]/g, "_").slice(0, 120) || "upload";
 }
 
+const MAX_REQUEST_BYTES = 26 * 1024 * 1024; // 25 MB max file + multipart overhead
+
 export async function POST(request: Request) {
+  let uploadedAsset: { publicId: string; resourceType: "image" | "raw" } | null = null;
+
   try {
     const session = await getServerSession(authOptions);
     const user = session?.user as { id?: string; roles?: unknown; role?: unknown } | undefined;
@@ -43,6 +47,17 @@ export async function POST(request: Request) {
         { error: "Too many uploads. Please wait a few minutes and try again." },
         { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } },
       );
+    }
+
+    const contentLengthHeader = request.headers.get("content-length");
+    if (contentLengthHeader) {
+      const contentLength = Number(contentLengthHeader);
+      if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) {
+        return NextResponse.json(
+          { error: "Upload request exceeds maximum allowed size (25 MB)." },
+          { status: 413 },
+        );
+      }
     }
 
     const formData = await request.formData();
@@ -155,6 +170,8 @@ export async function POST(request: Request) {
         .end(buffer);
     });
 
+    uploadedAsset = { publicId: result.public_id, resourceType };
+
     const newMedia = await Media.create({
       url: result.secure_url,
       publicId: result.public_id,
@@ -168,12 +185,23 @@ export async function POST(request: Request) {
       uploadedBy: user.id,
     });
 
+    uploadedAsset = null;
+
     return NextResponse.json({
       url: result.secure_url,
       public_id: result.public_id,
       media_id: newMedia._id,
     });
   } catch (error) {
+    if (uploadedAsset) {
+      try {
+        await cloudinary.uploader.destroy(uploadedAsset.publicId, {
+          resource_type: uploadedAsset.resourceType,
+        });
+      } catch (cleanupError) {
+        console.error("Failed to clean up orphaned Cloudinary upload:", cleanupError);
+      }
+    }
     console.error("Upload Error:", error);
     return NextResponse.json(
       { error: "Failed to upload file." },

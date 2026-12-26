@@ -169,9 +169,9 @@ export async function POST(request: Request) {
     });
 
     return NextResponse.json({ message: 'Subscriber added', subscriber: newSub }, { status: 201 });
-  } catch (error: any) {
+  } catch (error) {
     console.error("Create subscriber error:", error);
-    return NextResponse.json({ error: error.message || "Failed to add subscriber" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to add subscriber" }, { status: 500 });
   }
 }
 

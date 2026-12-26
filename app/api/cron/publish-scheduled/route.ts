@@ -46,27 +46,33 @@ export async function GET(request: Request) {
              return NextResponse.json({ message: 'No posts to publish', count: 0 });
         }
 
-        // Update them all to 'published'
-        // We do this individually to ensure hooks or revalidation works if needed, usually redundant but safer
-        const updatePromises = postsToPublish.map(post => 
-            Post.findByIdAndUpdate(post._id, { status: 'published' })
+        // Atomically transition posts still in 'scheduled' state to prevent duplicate concurrent publishes
+        const updatedPosts = await Promise.all(
+            postsToPublish.map(post =>
+                Post.findOneAndUpdate(
+                    { _id: post._id, status: 'scheduled' },
+                    { $set: { status: 'published' } },
+                    { new: true }
+                )
+            )
         );
+        const published = updatedPosts.filter((p): p is NonNullable<typeof p> => Boolean(p));
 
-        await Promise.all(updatePromises);
-
-        // Revalidate Cache so they appear on the homepage immediately
-        revalidatePath('/');
-        revalidatePath('/blog');
-        revalidatePath('/feed.xml'); // Re-generate RSS if applicable
+        if (published.length > 0) {
+            // Revalidate Cache so they appear on the homepage immediately
+            revalidatePath('/');
+            revalidatePath('/blog');
+            revalidatePath('/feed.xml');
+        }
 
         return NextResponse.json({ 
             success: true, 
-            count: postsToPublish.length,
-            ids: postsToPublish.map(p => p._id)
+            count: published.length,
+            ids: published.map(p => p._id)
         });
 
-    } catch (error: any) {
+    } catch (error) {
         console.error("Cron Error:", error);
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return NextResponse.json({ error: 'Scheduled publishing failed' }, { status: 500 });
     }
 }

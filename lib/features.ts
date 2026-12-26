@@ -2,12 +2,14 @@ import { NextResponse } from "next/server";
 
 /**
  * Central feature flags for modules temporarily disabled until a future upgrade.
- * Flipping these back to `true` re-enables the corresponding API routes and UI guards.
+ * Flipping these back to `true` in `lib/feature-flags.ts` re-enables the corresponding API routes and UI guards.
  */
-export const AI_FEATURES_ENABLED = false;
-export const CRON_JOBS_ENABLED = false;
-export const CUSTOM_TRACKING_ENABLED = false;
-export const RAZORPAY_ENABLED = false;
+export {
+  AI_FEATURES_ENABLED,
+  CRON_JOBS_ENABLED,
+  CUSTOM_TRACKING_ENABLED,
+  RAZORPAY_ENABLED,
+} from "./feature-flags";
 
 /**
  * Standard 503 response returned by disabled feature endpoints.

@@ -20,25 +20,25 @@ import {
   Activity,
   ArrowUpRight,
   BarChart3,
-  Calendar,
-  ChevronRight,
   Clock,
+  CreditCard,
+  Crown,
   Database,
   Eye,
   FileText,
   Globe,
   BookOpen,
   GraduationCap,
-  HardDrive,
   LayoutDashboard,
   MessageSquare,
+  Settings,
   Users,
-  Zap,
   Radio,
   RotateCw,
   ExternalLink,
 } from "lucide-react";
 import { countryToIso2, iso2ToCountry } from "@/lib/country";
+import { CUSTOM_TRACKING_ENABLED } from "@/lib/feature-flags";
 import { motion } from "framer-motion";
 
 export default function NewDashboardPage() {
@@ -86,19 +86,6 @@ export default function NewDashboardPage() {
     setRefreshing(true);
     fetchData();
   };
-
-  // Live Uptime Ticker
-  const [clientUptime, setClientUptime] = useState<number>(0);
-
-  useEffect(() => {
-    if (data?.uptime) {
-      setClientUptime(data.uptime);
-      const interval = setInterval(() => {
-        setClientUptime((prev) => prev + 1);
-      }, 1000);
-      return () => clearInterval(interval);
-    }
-  }, [data?.uptime]);
 
   // Format chart data for sparklines
   const sparklineData = useMemo(() => {
@@ -164,21 +151,9 @@ export default function NewDashboardPage() {
   }
 
   const user = session?.user as any;
-
-  function formatUptime(seconds: number) {
-    const d = Math.floor(seconds / (3600 * 24));
-    const h = Math.floor((seconds % (3600 * 24)) / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = Math.floor(seconds % 60);
-
-    const parts = [];
-    if (d > 0) parts.push(`${d}d`);
-    if (h > 0) parts.push(`${h}h`);
-    if (m > 0) parts.push(`${m}m`);
-    parts.push(`${s}s`);
-
-    return parts.join(" ");
-  }
+  const trackingActive = CUSTOM_TRACKING_ENABLED && data?.trackingEnabled !== false;
+  const topPosts = data?.topPosts || [];
+  const topLessons = data?.topLessons || [];
 
   return (
     <div className="min-h-screen bg-[#09090b] text-zinc-100 p-6 lg:p-10 font-sans selection:bg-accent/30">
@@ -203,7 +178,7 @@ export default function NewDashboardPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div
             className={`hidden md:flex items-center gap-2 px-3 py-1.5 border rounded-full text-xs font-medium transition-colors ${
               data?.maintenanceMode
@@ -233,17 +208,41 @@ export default function NewDashboardPage() {
             <span>Refresh</span>
           </button>
 
-          <Link
-            href="/admin/analytics"
-            className="flex items-center gap-2 bg-white text-black px-4 py-2 rounded-lg text-sm font-semibold hover:bg-zinc-200 transition-colors shadow-[0_0_15px_rgba(255,255,255,0.1)]"
+          <a
+            href="https://vercel.com/cs-with-bs/cswithbs/analytics"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-1.5 bg-zinc-900 border border-zinc-800 text-zinc-200 hover:text-white px-3.5 py-2 rounded-lg text-xs font-semibold hover:bg-zinc-800 transition-colors"
           >
-            <BarChart3 size={16} className="fill-current" />
-            View Reports
-          </Link>
+            <Activity size={14} className="text-accent" />
+            <span>Vercel Analytics</span>
+            <ExternalLink size={12} className="text-zinc-500" />
+          </a>
+
+          <a
+            href="https://analytics.google.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-1.5 bg-zinc-900 border border-zinc-800 text-zinc-200 hover:text-white px-3.5 py-2 rounded-lg text-xs font-semibold hover:bg-zinc-800 transition-colors"
+          >
+            <BarChart3 size={14} className="text-sky-400" />
+            <span>Google Analytics</span>
+            <ExternalLink size={12} className="text-zinc-500" />
+          </a>
+
+          {trackingActive && (
+            <Link
+              href="/admin/analytics"
+              className="flex items-center gap-2 bg-white text-black px-4 py-2 rounded-lg text-sm font-semibold hover:bg-zinc-200 transition-colors shadow-[0_0_15px_rgba(255,255,255,0.1)]"
+            >
+              <BarChart3 size={16} className="fill-current" />
+              View Reports
+            </Link>
+          )}
         </div>
       </header>
 
-      {/* Vercel Analytics Info Banner */}
+      {/* External Analytics Info Banner */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 bg-zinc-900/60 border border-zinc-800/80 rounded-xl mb-6">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-accent/10 border border-accent/20 flex items-center justify-center shrink-0">
@@ -251,31 +250,178 @@ export default function NewDashboardPage() {
           </div>
           <div>
             <p className="text-xs font-medium text-white flex items-center gap-2">
-              Vercel Edge Analytics Connected
+              {trackingActive ? "Vercel Edge Analytics Connected" : "External Analytics Active — Live DB Overview"}
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
             </p>
             <p className="text-[11px] text-zinc-400">
-              In-house tracking is running in lightweight mode to conserve CPU. For comprehensive edge telemetry, global visitor bandwidth, and live page counts, visit Vercel Analytics.
+              {trackingActive
+                ? "In-house tracking is active alongside Vercel Analytics."
+                : "Built-in IP and visitor tracking is paused to reduce Vercel Fluid CPU usage. View traffic reports in Vercel Analytics or Google Analytics — all numbers below come directly from MongoDB."}
             </p>
           </div>
         </div>
-        <a
-          href="https://vercel.com"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-accent/10 hover:bg-accent/20 border border-accent/20 rounded-lg text-xs font-medium text-accent shrink-0 transition-colors"
-        >
-          <span>Open Vercel Analytics</span>
-          <ExternalLink className="w-3.5 h-3.5" />
-        </a>
       </div>
 
       {/* Main Grid */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
         {/* --- LEFT COL (Main Stats) --- */}
         <div className="md:col-span-8 space-y-6">
-          {/* Hero Stats Row */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {!trackingActive ? (
+            <>
+              {/* Clean Live Database KPI Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <StatMiniCard
+                  label="Total Users"
+                  value={data?.metrics?.users}
+                  icon={Users}
+                  color="text-emerald-400"
+                  href="/admin/users"
+                />
+                <StatMiniCard
+                  label="Lifetime PRO Users"
+                  value={data?.metrics?.proUsers}
+                  icon={Crown}
+                  color="text-amber-400"
+                  href="/admin/users"
+                />
+                <StatMiniCard
+                  label="Pending Payments"
+                  value={data?.metrics?.pendingPayments}
+                  icon={CreditCard}
+                  color={(data?.metrics?.pendingPayments || 0) > 0 ? "text-amber-400" : "text-zinc-400"}
+                  highlight={(data?.metrics?.pendingPayments || 0) > 0}
+                  href="/admin/payments"
+                />
+                <StatMiniCard
+                  label="Subscribers"
+                  value={data?.metrics?.subscribers}
+                  icon={Users}
+                  color="text-pink-400"
+                  href="/admin/subscribers"
+                />
+                <StatMiniCard
+                  label="Total Posts"
+                  value={data?.metrics?.posts}
+                  icon={FileText}
+                  color="text-blue-400"
+                  href="/writers-hub/posts"
+                />
+                <StatMiniCard
+                  label="Comments"
+                  value={data?.metrics?.comments}
+                  icon={MessageSquare}
+                  color="text-accent"
+                  href="/admin/comments"
+                />
+                <StatMiniCard
+                  label="Total Courses"
+                  value={data?.metrics?.courses}
+                  icon={BookOpen}
+                  color="text-indigo-400"
+                  href="/writers-hub/curriculum"
+                />
+                <StatMiniCard
+                  label="Total Lessons"
+                  value={data?.metrics?.lessons}
+                  icon={GraduationCap}
+                  color="text-violet-400"
+                  href="/writers-hub/notes"
+                />
+              </div>
+
+              {/* Top Viewed Posts & Lessons (Numeric DB view counters) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="bg-zinc-900/40 border border-zinc-800 rounded-2xl p-6 flex flex-col justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white mb-5 flex items-center gap-2">
+                      <FileText size={16} className="text-blue-400" />
+                      Top Viewed Posts
+                    </h3>
+                    <div className="space-y-4">
+                      {topPosts.map((post: any, i: number) => (
+                        <div key={post._id || i} className="group">
+                          <div className="flex justify-between items-center gap-3 text-sm mb-1.5">
+                            <Link
+                              href={`/writers-hub/posts/${post._id}`}
+                              className="font-medium text-zinc-300 group-hover:text-accent transition-colors line-clamp-1"
+                            >
+                              {post.title}
+                            </Link>
+                            <span className="font-mono text-xs text-zinc-500 shrink-0">
+                              {(post.views || 0).toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-blue-500/60 rounded-full group-hover:bg-blue-400 transition-colors"
+                              style={{
+                                width: `${((post.views || 0) / (topPosts[0]?.views || 1)) * 100}%`,
+                              }}
+                            ></div>
+                          </div>
+                        </div>
+                      ))}
+                      {topPosts.length === 0 && (
+                        <p className="text-zinc-600 text-xs">No posts yet.</p>
+                      )}
+                    </div>
+                  </div>
+                  <Link
+                    href="/writers-hub/posts"
+                    className="block mt-6 text-center text-xs text-zinc-500 hover:text-white transition-colors border-t border-white/5 pt-4"
+                  >
+                    Manage All Posts &rarr;
+                  </Link>
+                </div>
+
+                <div className="bg-zinc-900/40 border border-zinc-800 rounded-2xl p-6 flex flex-col justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white mb-5 flex items-center gap-2">
+                      <GraduationCap size={16} className="text-violet-400" />
+                      Top Viewed Lessons
+                    </h3>
+                    <div className="space-y-4">
+                      {topLessons.map((lesson: any, i: number) => (
+                        <div key={lesson._id || i} className="group">
+                          <div className="flex justify-between items-center gap-3 text-sm mb-1.5">
+                            <Link
+                              href={`/writers-hub/notes/${lesson._id}`}
+                              className="font-medium text-zinc-300 group-hover:text-accent transition-colors line-clamp-1"
+                            >
+                              {lesson.title}
+                            </Link>
+                            <span className="font-mono text-xs text-zinc-500 shrink-0">
+                              {(lesson.views || 0).toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-violet-500/60 rounded-full group-hover:bg-violet-400 transition-colors"
+                              style={{
+                                width: `${((lesson.views || 0) / (topLessons[0]?.views || 1)) * 100}%`,
+                              }}
+                            ></div>
+                          </div>
+                        </div>
+                      ))}
+                      {topLessons.length === 0 && (
+                        <p className="text-zinc-600 text-xs">No lessons yet.</p>
+                      )}
+                    </div>
+                  </div>
+                  <Link
+                    href="/writers-hub/notes"
+                    className="block mt-6 text-center text-xs text-zinc-500 hover:text-white transition-colors border-t border-white/5 pt-4"
+                  >
+                    Manage All Lessons &rarr;
+                  </Link>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Hero Stats Row */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* Visual Card 1: Visitors */}
             <div className="col-span-2 relative overflow-hidden bg-zinc-900/40 border border-zinc-800 p-6 rounded-2xl group">
               {/* BGD Gradient */}
@@ -652,11 +798,13 @@ export default function NewDashboardPage() {
               </table>
             </div>
           </div>
+            </>
+          )}
         </div>
 
         {/* --- RIGHT COL (Side Panel) --- */}
         <div className="md:col-span-4 space-y-6">
-          {/* Top Posts Widget */}
+          {trackingActive && (
           <div className="bg-zinc-900/40 border border-zinc-800 rounded-2xl p-6">
             <h3 className="text-sm font-semibold text-white mb-6 flex items-center gap-2">
               <BarChart3 size={16} className="text-zinc-400" />
@@ -700,6 +848,7 @@ export default function NewDashboardPage() {
               Manage All Posts
             </Link>
           </div>
+          )}
 
           {/* System Health Widget */}
           <div className="bg-zinc-900/40 border border-zinc-800 rounded-2xl p-6">
@@ -751,9 +900,7 @@ export default function NewDashboardPage() {
             <div className="mt-4 pt-4 border-t border-white/5">
               <p className="text-[10px] text-zinc-500 uppercase tracking-widest flex justify-between items-center">
                 <span>Server Uptime</span>
-                <span className="text-emerald-400 font-mono font-bold text-xs">
-                  {formatUptime(clientUptime)}
-                </span>
+                <UptimeTicker key={data?.uptime || 0} initialUptime={data?.uptime || 0} />
               </p>
             </div>
           </div>
@@ -768,11 +915,25 @@ export default function NewDashboardPage() {
               <span className="text-xs font-medium text-zinc-300">Users</span>
             </Link>
             <Link
+              href="/admin/payments"
+              className="bg-zinc-800/50 hover:bg-zinc-800 border border-white/5 p-4 rounded-xl flex flex-col items-center justify-center gap-2 transition-all"
+            >
+              <CreditCard size={20} className="text-amber-400" />
+              <span className="text-xs font-medium text-zinc-300">PRO Payments</span>
+            </Link>
+            <Link
+              href="/writers-hub/curriculum"
+              className="bg-zinc-800/50 hover:bg-zinc-800 border border-white/5 p-4 rounded-xl flex flex-col items-center justify-center gap-2 transition-all"
+            >
+              <BookOpen size={20} className="text-indigo-400" />
+              <span className="text-xs font-medium text-zinc-300">Curriculum</span>
+            </Link>
+            <Link
               href="/admin/settings"
               className="bg-zinc-800/50 hover:bg-zinc-800 border border-white/5 p-4 rounded-xl flex flex-col items-center justify-center gap-2 transition-all"
             >
-              <LayoutDashboard size={20} className="text-zinc-400" />
-              <span className="text-xs font-medium text-zinc-300">Theme</span>
+              <Settings size={20} className="text-zinc-400" />
+              <span className="text-xs font-medium text-zinc-300">Settings</span>
             </Link>
           </div>
         </div>
@@ -781,11 +942,56 @@ export default function NewDashboardPage() {
   );
 }
 
-function StatMiniCard({ label, value, icon: Icon, color, suffix }: any) {
+function formatUptime(seconds: number) {
+  const d = Math.floor(seconds / (3600 * 24));
+  const h = Math.floor((seconds % (3600 * 24)) / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+
+  const parts = [];
+  if (d > 0) parts.push(`${d}d`);
+  if (h > 0) parts.push(`${h}h`);
+  if (m > 0) parts.push(`${m}m`);
+  parts.push(`${s}s`);
+
+  return parts.join(" ");
+}
+
+function UptimeTicker({ initialUptime }: { initialUptime: number }) {
+  const [uptime, setUptime] = useState(initialUptime);
+
+  useEffect(() => {
+    if (!initialUptime) return;
+    const interval = setInterval(() => {
+      setUptime((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [initialUptime]);
+
   return (
-    <div className="bg-zinc-900/40 border border-zinc-800 p-4 rounded-xl flex flex-col justify-between hover:border-zinc-700 transition-colors">
+    <span className="text-emerald-400 font-mono font-bold text-xs">
+      {formatUptime(uptime)}
+    </span>
+  );
+}
+
+function StatMiniCard({ label, value, icon: Icon, color, suffix, href, highlight }: any) {
+  const content = (
+    <div
+      className={`h-full bg-zinc-900/40 border p-4 rounded-xl flex flex-col justify-between transition-colors ${
+        highlight
+          ? "border-amber-500/40 bg-amber-500/5 hover:border-amber-400/60"
+          : "border-zinc-800 hover:border-zinc-700"
+      }`}
+    >
       <div className="flex justify-between items-start mb-2">
-        <Icon size={16} className={`${color} opacity-80`} />
+        <Icon size={16} className={`${color} opacity-90`} />
+        {highlight && (
+          <span className="flex h-2 w-2 relative">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
+          </span>
+        )}
       </div>
       <div>
         <h4 className="text-2xl font-bold text-white tracking-tight">
@@ -800,4 +1006,13 @@ function StatMiniCard({ label, value, icon: Icon, color, suffix }: any) {
       </div>
     </div>
   );
+
+  if (href) {
+    return (
+      <Link href={href} className="block h-full">
+        {content}
+      </Link>
+    );
+  }
+  return content;
 }

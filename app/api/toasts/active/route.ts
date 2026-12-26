@@ -13,7 +13,8 @@ export async function GET() {
       .lean();
 
     return NextResponse.json(activeToasts);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error('GET /api/toasts/active failed:', error);
+    return NextResponse.json({ error: 'Failed to load active toasts' }, { status: 500 });
   }
 }

@@ -42,6 +42,8 @@ import {
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { countryToIso2, iso2ToCountry } from "@/lib/country";
+import { CUSTOM_TRACKING_ENABLED } from "@/lib/feature-flags";
+import TrackingDisabledView from "@/app/components/TrackingDisabledView";
 
 // --- Types ---
 interface AnalyticsData {
@@ -87,6 +89,15 @@ const COLORS = [
 const AUDIENCE_COLORS = ["#3f3f46", "#6366f1", "#ec4899"]; // Visitors (Dark Grey), Users (Indigo), Subs (Pink)
 
 export default function InsightsPage() {
+  if (!CUSTOM_TRACKING_ENABLED) {
+    return (
+      <TrackingDisabledView title="Audience Insights is Paused" />
+    );
+  }
+  return <InsightsPageContent />;
+}
+
+function InsightsPageContent() {
   const [range, setRange] = useState("7d");
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);

@@ -25,8 +25,9 @@ export async function GET(req: Request) {
                                   .sort({ createdAt: -1 });
 
     return NextResponse.json(comments);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error('GET /api/comments failed:', error);
+    return NextResponse.json({ error: 'Failed to load comments' }, { status: 500 });
   }
 }
 

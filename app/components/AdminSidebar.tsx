@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { signOut, useSession } from "next-auth/react";
 import { Crown, UserCog } from "lucide-react";
+import { CUSTOM_TRACKING_ENABLED } from "@/lib/feature-flags";
 
 // Updated sidebar links with new Users and Profile sections
 const sidebarLinks = [
@@ -353,6 +354,10 @@ export const AdminSidebar = ({
         <nav className="flex-1 overflow-y-auto pb-6 pt-1 px-4 space-y-1">
           {sidebarLinks
             .filter((link) => {
+              if (link.label === "Analytics" && !CUSTOM_TRACKING_ENABLED) {
+                return false;
+              }
+
               if (
                 link.label === "Dashboard" ||
                 link.label === "Users" ||
