@@ -412,6 +412,7 @@ export async function PATCH(req: Request) {
     revalidatePath("/pricing");
     revalidatePath("/courses");
     revalidatePath("/profile");
+    revalidatePath("/sitemap.xml");
     revalidatePath("/admin", "layout");
 
     return NextResponse.json(updatedSetting);

@@ -5,6 +5,8 @@ import Post from '@/models/Post';
 import Subject from '@/models/Subject';
 import Note from '@/models/Note';
 import { buildPublishedFilter, buildPublishedSubjectFilter } from '@/lib/publication';
+import { getSiteSettings } from '@/lib/settings';
+import { parseProPaymentConfig } from '@/lib/pro-settings';
 
 const BASE_URL = 'https://www.cswithbs.com'; // Production URL
 
@@ -18,19 +20,22 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   
   const publishedFilter = buildPublishedFilter();
 
-  // Fetch Published AND 'Lazy Published' Scheduled public Posts (exclude noindex & paywalled)
-  const posts = await Post.find({
-    noindex: { $ne: true },
-    $and: [
-      publishedFilter,
-      {
-        $or: [
-          { isRestricted: { $ne: true } },
-          { isFreePreview: true },
-        ],
-      },
-    ],
-  }).sort({ updatedAt: -1 }).select('slug updatedAt').lean();
+  const [posts, siteSettings] = await Promise.all([
+    Post.find({
+      noindex: { $ne: true },
+      $and: [
+        publishedFilter,
+        {
+          $or: [
+            { isRestricted: { $ne: true } },
+            { isFreePreview: true },
+          ],
+        },
+      ],
+    }).sort({ updatedAt: -1 }).select('slug updatedAt').lean(),
+    getSiteSettings(),
+  ]);
+  const proConfig = parseProPaymentConfig(siteSettings);
 
   const blogEntries: MetadataRoute.Sitemap = posts.map((post: any) => ({
     url: `${BASE_URL}/blog/${post.slug}`,
@@ -112,12 +117,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: 'weekly',
       priority: 0.8,
     },
-    {
-      url: `${BASE_URL}/pricing`,
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 0.8,
-    },
+    ...(proConfig.paymentsEnabled
+      ? [
+          {
+            url: `${BASE_URL}/pricing`,
+            lastModified: new Date(),
+            changeFrequency: 'weekly' as const,
+            priority: 0.8,
+          },
+        ]
+      : []),
     {
       url: `${BASE_URL}/gallery`,
       lastModified: new Date(),

@@ -1,21 +1,32 @@
 "use client";
 
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useToast } from "@/app/context/ToastContext";
 import { Lock, Sparkles } from "lucide-react";
 
 interface ProBannerProps {
   paymentsEnabled?: boolean;
-  priceLabel?: string;
-  billingNote?: string;
 }
 
-export function ProBanner({
-  paymentsEnabled = false,
-  priceLabel = "₹199",
-  billingNote = "One-time · Lifetime Access",
-}: ProBannerProps) {
+export function ProBanner({ paymentsEnabled = false }: ProBannerProps) {
+  const router = useRouter();
   const { showToast } = useToast();
+
+  const handleUpgradeClick = async () => {
+    try {
+      const res = await fetch("/api/payments/config");
+      if (res.ok) {
+        const cfg = await res.json();
+        if (cfg.paymentsEnabled) {
+          router.push("/pricing");
+          return;
+        }
+      }
+    } catch {
+      // Fallback to coming-soon notice
+    }
+    showToast("PRO is coming soon! Stay tuned.", "info");
+  };
 
   return (
     <section className="mb-28 relative overflow-hidden rounded-3xl border border-amber-500/20 light:border-amber-600/25 bg-gradient-to-br from-[#1a1200] via-[#0d0d0d] to-[#0d0d0d] light:from-[#FEF7E6] light:via-[#FFFDF9] light:to-[#FAF3E3] p-8 md:p-12 light:shadow-sm">
@@ -33,9 +44,11 @@ export function ProBanner({
             )}
           </div>
           <div>
-            <div className="text-xs font-bold uppercase tracking-widest text-amber-500/70 light:text-amber-700 mb-1">
-              {paymentsEnabled ? `${priceLabel} · ${billingNote}` : "Coming Soon"}
-            </div>
+            {!paymentsEnabled && (
+              <div className="text-xs font-bold uppercase tracking-widest text-amber-500/70 light:text-amber-700 mb-1">
+                Coming Soon
+              </div>
+            )}
             <h3 className="text-2xl font-black text-white light:text-foreground font-display mb-1">
               Unlock CSwithBS{" "}
               <span className="text-amber-500 light:text-amber-600">PRO</span>
@@ -46,21 +59,17 @@ export function ProBanner({
             </p>
           </div>
         </div>
-        {paymentsEnabled ? (
-          <Link
-            href="/pricing"
-            className="shrink-0 px-8 py-3.5 bg-amber-500/15 light:bg-amber-600 text-amber-400 light:text-white border border-amber-500/30 light:border-amber-600 font-bold rounded-full hover:bg-amber-500/25 light:hover:bg-amber-700 transition-colors text-sm"
-          >
-            Upgrade to PRO
-          </Link>
-        ) : (
-          <button
-            onClick={() => showToast("PRO is coming soon! Stay tuned.", "info")}
-            className="shrink-0 px-8 py-3.5 bg-amber-500/10 light:bg-amber-600 text-amber-500 light:text-white border border-amber-500/20 light:border-amber-600 font-bold rounded-full hover:bg-amber-500/20 light:hover:bg-amber-700 transition-colors text-sm"
-          >
-            Upgrade to PRO
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={handleUpgradeClick}
+          className={`shrink-0 px-8 py-3.5 text-amber-400 light:text-white light:bg-amber-600 light:border-amber-600 light:hover:bg-amber-700 font-bold rounded-full transition-colors text-sm cursor-pointer ${
+            paymentsEnabled
+              ? "bg-amber-500/15 border border-amber-500/30 hover:bg-amber-500/25"
+              : "bg-amber-500/10 text-amber-500 border border-amber-500/20 hover:bg-amber-500/20"
+          }`}
+        >
+          Upgrade to PRO
+        </button>
       </div>
     </section>
   );

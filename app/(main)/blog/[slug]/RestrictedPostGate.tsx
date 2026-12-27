@@ -3,8 +3,10 @@
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Crown, Loader2, Lock } from "lucide-react";
 import { ArticleContent } from "@/app/components/blog/ArticleContent";
+import { useToast } from "@/app/context/ToastContext";
 
 interface UnlockedPostPayload {
   content?: string;
@@ -24,6 +26,8 @@ interface RestrictedPostGateProps {
  */
 export function RestrictedPostGate({ postId, slug }: RestrictedPostGateProps) {
   const { status } = useSession();
+  const router = useRouter();
+  const { showToast } = useToast();
   const [state, setState] = useState<{
     loaded: boolean;
     unlocked: boolean;
@@ -99,6 +103,22 @@ export function RestrictedPostGate({ postId, slug }: RestrictedPostGateProps) {
   const loginCallback = `/login?callbackUrl=${encodeURIComponent(`/blog/${slug}`)}`;
   const isLoggedInWithoutAccess = status === "authenticated";
 
+  const handleViewProPlans = async () => {
+    try {
+      const res = await fetch("/api/payments/config");
+      if (res.ok) {
+        const cfg = await res.json();
+        if (cfg.paymentsEnabled) {
+          router.push("/pricing");
+          return;
+        }
+      }
+    } catch {
+      // Fallback to coming-soon notice
+    }
+    showToast("PRO is coming soon! Stay tuned.", "info");
+  };
+
   return (
     <div className="relative my-8 rounded-3xl border border-accent/30 bg-gradient-to-br from-zinc-900 via-zinc-900/95 to-black light:from-[#FFFDF9] light:via-[#FAF7F2] light:to-[#F2EAE0] p-8 md:p-10 text-center overflow-hidden light:shadow-sm">
       <div className="pointer-events-none absolute inset-x-0 -top-24 h-48 bg-accent/15 blur-3xl rounded-full" />
@@ -125,12 +145,13 @@ export function RestrictedPostGate({ postId, slug }: RestrictedPostGateProps) {
         </p>
 
         <div className="flex flex-wrap items-center justify-center gap-3">
-          <Link
-            href="/pricing"
-            className="inline-flex items-center justify-center rounded-full bg-accent px-6 py-3 text-sm font-bold text-black light:text-accent-foreground hover:opacity-90 transition-opacity"
+          <button
+            type="button"
+            onClick={handleViewProPlans}
+            className="inline-flex items-center justify-center rounded-full bg-accent px-6 py-3 text-sm font-bold text-black light:text-accent-foreground hover:opacity-90 transition-opacity cursor-pointer"
           >
             View PRO Plans
-          </Link>
+          </button>
           {!isLoggedInWithoutAccess && (
             <Link
               href={loginCallback}

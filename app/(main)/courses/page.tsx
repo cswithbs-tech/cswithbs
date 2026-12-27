@@ -285,11 +285,7 @@ export default async function CoursesLandingPage() {
           </section>
         )}
 
-        <ProBanner
-          paymentsEnabled={proConfig.paymentsEnabled}
-          priceLabel={proConfig.priceLabel}
-          billingNote={proConfig.billingNote}
-        />
+        <ProBanner paymentsEnabled={proConfig.paymentsEnabled} />
 
         {/* ── SECTION 8: FAQ ───────────────────────────────────────────── */}
         <section className="mb-28 max-w-3xl mx-auto">

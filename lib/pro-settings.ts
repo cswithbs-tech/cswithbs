@@ -59,6 +59,31 @@ export function parseProPaymentConfig(
   };
 }
 
+/**
+ * Strips private payment destination details (UPI ID, QR URL, WhatsApp number,
+ * Razorpay URL) from public responses whenever payments or that method are off.
+ */
+export function sanitizePublicProConfig(
+  config: ProPaymentConfig,
+  razorpayFeatureEnabled: boolean,
+): ProPaymentConfig {
+  const showUpi = config.paymentsEnabled && config.upiEnabled;
+  const showWhatsapp = config.paymentsEnabled && config.whatsappEnabled;
+  const showRazorpay =
+    razorpayFeatureEnabled && config.paymentsEnabled && config.razorpayEnabled;
+
+  return {
+    ...config,
+    upiEnabled: showUpi,
+    upiId: showUpi ? config.upiId : "",
+    upiQrUrl: showUpi ? config.upiQrUrl : "",
+    whatsappEnabled: showWhatsapp,
+    whatsappNumber: showWhatsapp ? config.whatsappNumber : "",
+    razorpayEnabled: showRazorpay,
+    razorpayUrl: showRazorpay ? config.razorpayUrl : "",
+  };
+}
+
 export function buildWhatsappPaymentUrl(
   config: ProPaymentConfig,
   userEmail?: string | null,

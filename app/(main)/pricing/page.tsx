@@ -4,6 +4,7 @@ import { getSiteSettings } from "@/lib/settings";
 import {
   isRazorpayApiConfigured,
   parseProPaymentConfig,
+  sanitizePublicProConfig,
 } from "@/lib/pro-settings";
 import { RAZORPAY_ENABLED } from "@/lib/features";
 import { PricingClient } from "./PricingClient";
@@ -19,10 +20,9 @@ export const metadata: Metadata = {
 export default async function PricingPage() {
   const settings = await getSiteSettings();
   const rawConfig = parseProPaymentConfig(settings);
-  const config = RAZORPAY_ENABLED
-    ? rawConfig
-    : { ...rawConfig, razorpayEnabled: false, razorpayUrl: "" };
-  const razorpayConfigured = RAZORPAY_ENABLED && isRazorpayApiConfigured();
+  const config = sanitizePublicProConfig(rawConfig, RAZORPAY_ENABLED);
+  const razorpayConfigured =
+    RAZORPAY_ENABLED && config.paymentsEnabled && isRazorpayApiConfigured();
 
   return (
     <div className="min-h-screen bg-background text-foreground pt-24 pb-24">

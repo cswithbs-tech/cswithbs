@@ -11,6 +11,8 @@ import {
   parseProAmountForUpi,
   hasActiveProAccess,
   sanitizeResourcesForViewer,
+  sanitizePublicProConfig,
+  DEFAULT_PRO_CONFIG,
 } from "../lib/pro-settings";
 import {
   ALL_ROLES,
@@ -89,6 +91,36 @@ test("hasActiveProAccess & sanitizeResourcesForViewer enforce paywall rules", ()
   ];
   assert.equal(sanitizeResourcesForViewer(items, false)[1].url, "");
   assert.equal(sanitizeResourcesForViewer(items, true)[1].url, "https://res.cloudinary.com/demo/pro.pdf");
+});
+
+test("sanitizePublicProConfig hides payment destinations when payments or methods are disabled", () => {
+  const full = {
+    ...DEFAULT_PRO_CONFIG,
+    paymentsEnabled: false,
+    upiEnabled: true,
+    upiId: "demo@upi",
+    upiQrUrl: "https://res.cloudinary.com/demo/qr.jpg",
+    whatsappEnabled: true,
+    whatsappNumber: "9876543210",
+    razorpayEnabled: true,
+    razorpayUrl: "https://rzp.io/l/test",
+  };
+  const off = sanitizePublicProConfig(full, true);
+  assert.equal(off.upiEnabled, false);
+  assert.equal(off.upiId, "");
+  assert.equal(off.upiQrUrl, "");
+  assert.equal(off.whatsappEnabled, false);
+  assert.equal(off.whatsappNumber, "");
+  assert.equal(off.razorpayEnabled, false);
+  assert.equal(off.razorpayUrl, "");
+
+  const onNoRazorpay = sanitizePublicProConfig({ ...full, paymentsEnabled: true }, false);
+  assert.equal(onNoRazorpay.upiEnabled, true);
+  assert.equal(onNoRazorpay.upiId, "demo@upi");
+  assert.equal(onNoRazorpay.whatsappEnabled, true);
+  assert.equal(onNoRazorpay.whatsappNumber, "9876543210");
+  assert.equal(onNoRazorpay.razorpayEnabled, false);
+  assert.equal(onNoRazorpay.razorpayUrl, "");
 });
 
 // --- RBAC Matrix ---
