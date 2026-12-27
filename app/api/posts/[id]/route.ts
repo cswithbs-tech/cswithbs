@@ -101,6 +101,9 @@ export async function DELETE(
         if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
         const { id } = await params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return NextResponse.json({ error: "Invalid post ID" }, { status: 400 });
+        }
         await dbConnect();
         
         const post = await Post.findById(id);
@@ -129,8 +132,9 @@ export async function DELETE(
         revalidatePath("/");
 
         return NextResponse.json({ message: "Post deleted" });
-    } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch (error) {
+        console.error("DELETE /api/posts/[id] failed:", error);
+        return NextResponse.json({ error: "Failed to delete post" }, { status: 500 });
     }
 }
 
@@ -144,6 +148,9 @@ export async function PATCH(
         if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
         const { id } = await params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return NextResponse.json({ error: "Invalid post ID" }, { status: 400 });
+        }
         const rawBody = await request.json();
         await dbConnect();
 
@@ -285,13 +292,17 @@ export async function PATCH(
         // BUST CACHE
         revalidatePath("/writers-hub/posts");
         revalidatePath("/blog");
+        if (post.slug && post.slug !== finalPost.slug) {
+            revalidatePath(`/blog/${post.slug}`);
+        }
         revalidatePath(`/blog/${finalPost.slug}`);
         revalidatePath("/sitemap.xml");
         revalidatePath("/feed.xml");
         revalidatePath("/");
 
         return NextResponse.json(finalPost);
-    } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch (error) {
+        console.error("PATCH /api/posts/[id] failed:", error);
+        return NextResponse.json({ error: "Failed to update post" }, { status: 500 });
     }
 }

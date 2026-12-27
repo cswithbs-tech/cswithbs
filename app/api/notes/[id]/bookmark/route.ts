@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { NextResponse } from "next/server";
 import dbConnect from "@/lib/db";
 import User from "@/models/User";
@@ -15,6 +16,9 @@ export async function POST(
     }
 
     const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "Invalid note ID" }, { status: 400 });
+    }
     await dbConnect();
 
     const userId = (session.user as any).id;

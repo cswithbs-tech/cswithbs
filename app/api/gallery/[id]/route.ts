@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Gallery from '@/models/Gallery';
@@ -19,6 +20,9 @@ export async function PATCH(
         }
 
         const { id } = await params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return NextResponse.json({ error: 'Invalid item ID' }, { status: 400 });
+        }
         const rawBody = await request.json();
         const body = pickAllowedFields<Record<string, any>>(rawBody, [
             'title', 'description', 'imageUrl', 'publicId', 'isActive', 'order'
@@ -33,8 +37,9 @@ export async function PATCH(
 
         revalidatePath('/gallery');
         return NextResponse.json(updatedItem);
-    } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch (error) {
+        console.error('PATCH /api/gallery/[id] failed:', error);
+        return NextResponse.json({ error: 'Failed to update item' }, { status: 500 });
     }
 }
 
@@ -51,6 +56,9 @@ export async function DELETE(
         }
 
         const { id } = await params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return NextResponse.json({ error: 'Invalid item ID' }, { status: 400 });
+        }
         
         await dbConnect();
         const deletedItem = await Gallery.findByIdAndDelete(id);
@@ -61,7 +69,8 @@ export async function DELETE(
 
         revalidatePath('/gallery');
         return NextResponse.json({ message: 'Deleted successfully' });
-    } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch (error) {
+        console.error('DELETE /api/gallery/[id] failed:', error);
+        return NextResponse.json({ error: 'Failed to delete item' }, { status: 500 });
     }
 }

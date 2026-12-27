@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Subject from '@/models/Subject';
@@ -25,32 +26,44 @@ export async function PATCH(
         }
 
         const { id } = await params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return NextResponse.json({ error: 'Invalid subject ID' }, { status: 400 });
+        }
         const rawBody = await request.json();
         const body = pickAllowedFields<Record<string, any>>(rawBody, [
             'name', 'slug', 'description', 'icon', 'color',
             'level', 'alignments', 'coverImage', 'isRestricted', 'status'
         ]);
-        
-        if (body.name) {
-            body.slug = body.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+
+        // Only update slug when explicitly supplied — never silently break existing URLs on rename
+        if (typeof body.slug === 'string' && body.slug.trim()) {
+            body.slug = body.slug.toLowerCase().trim().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+        } else {
+            delete body.slug;
         }
 
         await dbConnect();
+        const existingSubject = await Subject.findById(id).select('slug').lean();
+        if (!existingSubject) return NextResponse.json({ error: 'Subject not found' }, { status: 404 });
+
         const subject = await Subject.findByIdAndUpdate(id, body, { new: true }).lean();
-        
         if (!subject) return NextResponse.json({ error: 'Subject not found' }, { status: 404 });
 
         revalidatePath('/courses');
         revalidatePath('/courses/all');
+        if (existingSubject.slug && existingSubject.slug !== subject.slug) {
+            revalidatePath(`/courses/${existingSubject.slug}`, 'layout');
+        }
         revalidatePath(`/courses/${subject.slug}`, 'layout');
         revalidatePath('/');
 
         return NextResponse.json({ ...subject, _id: subject._id.toString() });
     } catch (error: any) {
         if (error.code === 11000) {
-            return NextResponse.json({ error: 'Subject name must be unique.' }, { status: 409 });
+            return NextResponse.json({ error: 'Subject slug or name must be unique.' }, { status: 409 });
         }
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        console.error('PATCH /api/writers-hub/subjects/[id] failed:', error);
+        return NextResponse.json({ error: 'Failed to update subject' }, { status: 500 });
     }
 }
 
@@ -72,6 +85,9 @@ export async function DELETE(
         }
 
         const { id } = await params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return NextResponse.json({ error: 'Invalid subject ID' }, { status: 400 });
+        }
         await dbConnect();
 
         const [chapterCount, noteCount] = await Promise.all([
@@ -94,7 +110,8 @@ export async function DELETE(
         }
 
         return NextResponse.json({ message: 'Subject deleted' });
-    } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch (error) {
+        console.error('DELETE /api/writers-hub/subjects/[id] failed:', error);
+        return NextResponse.json({ error: 'Failed to delete subject' }, { status: 500 });
     }
 }

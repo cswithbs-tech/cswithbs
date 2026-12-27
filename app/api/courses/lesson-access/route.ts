@@ -79,7 +79,7 @@ export async function GET(request: Request) {
       new Date(note.scheduledPublishDate) <= new Date();
     const isLive = note.status === "published" || isScheduledLive;
 
-    if ((!isLive || subject?.status === "draft") && !isPrivileged) {
+    if ((!isLive || subject?.status !== "published") && !isPrivileged) {
       return NextResponse.json({ error: "Note not found" }, { status: 404 });
     }
 

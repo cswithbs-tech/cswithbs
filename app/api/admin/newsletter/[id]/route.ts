@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { NextResponse } from "next/server";
 import dbConnect from "@/lib/db";
 import Newsletter from "@/models/Newsletter";
@@ -21,6 +22,9 @@ export async function GET(
     }
 
     const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "Invalid newsletter ID" }, { status: 400 });
+    }
     await dbConnect();
     const newsletter = await Newsletter.findById(id);
     if (!newsletter) {
@@ -51,6 +55,9 @@ export async function PATCH(
     }
 
     const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "Invalid newsletter ID" }, { status: 400 });
+    }
     const rawBody = await req.json();
     const safeUpdate = pickAllowedFields<Record<string, unknown>>(rawBody, [
       "subject",
@@ -99,6 +106,9 @@ export async function DELETE(
     }
 
     const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "Invalid newsletter ID" }, { status: 400 });
+    }
 
     await dbConnect();
     await Newsletter.findByIdAndDelete(id);

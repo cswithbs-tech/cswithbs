@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Contact from '@/models/Contact';
@@ -12,13 +13,17 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     }
 
     const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: 'Invalid message ID' }, { status: 400 });
+    }
     await dbConnect();
     
     await Contact.findByIdAndDelete(id);
 
     return NextResponse.json({ message: 'Message deleted' });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error('DELETE /api/contact/[id] failed:', error);
+    return NextResponse.json({ error: 'Failed to delete message' }, { status: 500 });
   }
 }
 
@@ -30,6 +35,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       }
   
       const { id } = await params;
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+          return NextResponse.json({ error: 'Invalid message ID' }, { status: 400 });
+      }
       const { read } = await req.json();
 
       await dbConnect();
@@ -37,7 +45,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       const updated = await Contact.findByIdAndUpdate(id, { read }, { new: true });
   
       return NextResponse.json(updated);
-    } catch (error: any) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch (error) {
+      console.error('PATCH /api/contact/[id] failed:', error);
+      return NextResponse.json({ error: 'Failed to update message' }, { status: 500 });
     }
 }

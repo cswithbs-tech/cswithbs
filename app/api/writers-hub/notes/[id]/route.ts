@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Note from '@/models/Note';
@@ -21,6 +22,9 @@ export async function GET(
         }
 
         const { id } = await params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return NextResponse.json({ error: 'Invalid note ID' }, { status: 400 });
+        }
         await dbConnect();
         const note = await Note.findById(id).populate('subject', 'status').lean();
         if (!note) return NextResponse.json({ error: 'Note not found' }, { status: 404 });
@@ -34,8 +38,9 @@ export async function GET(
         }
 
         return NextResponse.json(note);
-    } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch (error) {
+        console.error('GET /api/writers-hub/notes/[id] failed:', error);
+        return NextResponse.json({ error: 'Failed to fetch note' }, { status: 500 });
     }
 }
 
@@ -50,6 +55,9 @@ export async function PATCH(
         if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
         const { id } = await params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return NextResponse.json({ error: 'Invalid note ID' }, { status: 400 });
+        }
         await dbConnect();
 
         const note = await Note.findById(id);
@@ -140,8 +148,9 @@ export async function PATCH(
             }
         }
         return NextResponse.json(finalNote);
-    } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch (error) {
+        console.error('PATCH /api/writers-hub/notes/[id] failed:', error);
+        return NextResponse.json({ error: 'Failed to update note' }, { status: 500 });
     }
 }
 
@@ -156,6 +165,9 @@ export async function DELETE(
         if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
         const { id } = await params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return NextResponse.json({ error: 'Invalid note ID' }, { status: 400 });
+        }
         await dbConnect();
 
         const note = await Note.findById(id);
@@ -182,7 +194,8 @@ export async function DELETE(
             }
         }
         return NextResponse.json({ message: 'Note deleted' });
-    } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch (error) {
+        console.error('DELETE /api/writers-hub/notes/[id] failed:', error);
+        return NextResponse.json({ error: 'Failed to delete note' }, { status: 500 });
     }
 }

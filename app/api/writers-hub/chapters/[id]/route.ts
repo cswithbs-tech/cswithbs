@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { NextResponse } from "next/server";
 import dbConnect from "@/lib/db";
 import Chapter from "@/models/Chapter";
@@ -21,6 +22,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
     await dbConnect();
     const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "Invalid chapter ID" }, { status: 400 });
+    }
     const chapter = await Chapter.findById(id).populate("subject", "name slug").lean();
     if (!chapter) {
       return NextResponse.json({ error: "Chapter not found" }, { status: 404 });
@@ -44,20 +48,25 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     }
 
     const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "Invalid chapter ID" }, { status: 400 });
+    }
     const rawBody = await request.json();
     const body = pickAllowedFields<Record<string, any>>(rawBody, [
       "name", "slug", "subject", "order", "description", "resources"
     ]);
     await dbConnect();
 
-    // Check if updating name, then update slug as well
-    if (body.name) {
-       body.slug = body.name
+    // Only update slug when explicitly supplied — never silently break existing URLs on rename
+    if (typeof body.slug === "string" && body.slug.trim()) {
+      body.slug = body.slug
         .toLowerCase()
         .trim()
         .replace(/[^\w\s-]/g, "")
         .replace(/[\s_-]+/g, "-")
         .replace(/^-+|-+$/g, "");
+    } else {
+      delete body.slug;
     }
 
     const chapter = await Chapter.findByIdAndUpdate(id, body, { new: true })
@@ -78,7 +87,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (error.code === 11000) {
       return NextResponse.json({ error: "Slug must be unique" }, { status: 409 });
     }
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("PATCH /api/writers-hub/chapters/[id] failed:", error);
+    return NextResponse.json({ error: "Failed to update chapter" }, { status: 500 });
   }
 }
 
@@ -95,6 +105,9 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     }
 
     const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "Invalid chapter ID" }, { status: 400 });
+    }
     await dbConnect();
 
     // Check if any notes belong to this chapter before deleting
@@ -111,7 +124,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     revalidatePath("/courses");
 
     return NextResponse.json({ message: "Chapter deleted successfully" });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error("DELETE /api/writers-hub/chapters/[id] failed:", error);
+    return NextResponse.json({ error: "Failed to delete chapter" }, { status: 500 });
   }
 }
