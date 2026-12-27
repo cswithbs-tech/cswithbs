@@ -154,7 +154,7 @@ export default function NotesPage() {
         <div className="flex items-center gap-3">
           {isSuperOrAdmin && (
             <Link
-              href="/writers-hub/subjects"
+              href="/writers-hub/curriculum"
               className="flex items-center gap-2 text-sm text-zinc-400 border border-white/10 px-4 py-2 rounded-lg hover:bg-white/5 hover:text-white transition-colors"
             >
               <Filter className="w-4 h-4" />

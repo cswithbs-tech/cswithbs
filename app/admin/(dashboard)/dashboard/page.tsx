@@ -342,7 +342,7 @@ export default function NewDashboardPage() {
                         <div key={post._id || i} className="group">
                           <div className="flex justify-between items-center gap-3 text-sm mb-1.5">
                             <Link
-                              href={`/writers-hub/posts/${post._id}`}
+                              href={`/writers-hub/editor?id=${post._id}&type=post`}
                               className="font-medium text-zinc-300 group-hover:text-accent transition-colors line-clamp-1"
                             >
                               {post.title}
@@ -385,7 +385,7 @@ export default function NewDashboardPage() {
                         <div key={lesson._id || i} className="group">
                           <div className="flex justify-between items-center gap-3 text-sm mb-1.5">
                             <Link
-                              href={`/writers-hub/notes/${lesson._id}`}
+                              href={`/writers-hub/editor?id=${lesson._id}&type=note`}
                               className="font-medium text-zinc-300 group-hover:text-accent transition-colors line-clamp-1"
                             >
                               {lesson.title}
@@ -815,7 +815,7 @@ export default function NewDashboardPage() {
                 <div key={i} className="group">
                   <div className="flex justify-between items-start text-sm mb-1">
                     <Link
-                      href={item.type === 'Blog' ? `/writers-hub/posts/${item._id}` : `/writers-hub/notes/${item._id}`}
+                      href={item.type === 'Blog' ? `/writers-hub/editor?id=${item._id}&type=post` : `/writers-hub/editor?id=${item._id}&type=note`}
                       className="font-medium text-zinc-300 group-hover:text-accent transition-colors line-clamp-1 flex items-center gap-2"
                     >
                       {item.title}

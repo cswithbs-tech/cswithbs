@@ -79,7 +79,13 @@ export async function GET(req: Request) {
                           as: "r",
                           in: {
                             $in: [
-                              { $toUpper: "$$r" },
+                              {
+                                $cond: [
+                                  { $eq: [{ $type: "$$r" }, "string"] },
+                                  { $toUpper: "$$r" },
+                                  "",
+                                ],
+                              },
                               ["PREMIUM", "ADMIN", "SUPER_ADMIN", "WRITER"],
                             ],
                           },
@@ -118,32 +124,36 @@ export async function GET(req: Request) {
       PaymentRequest.countDocuments({ status: "pending" }),
       PaymentRequest.countDocuments({ status: "approved" }),
       PaymentRequest.countDocuments({ status: "rejected" }),
-      PaymentRequest.aggregate([
-        ...reconciliationPipelineStages,
-        {
-          $facet: {
-            total: [{ $count: "count" }],
-            rows:
-              statusFilter === "needs_reconciliation"
-                ? [
-                    { $sort: { createdAt: -1 } },
-                    { $skip: (page - 1) * limit },
-                    { $limit: limit },
-                    {
-                      $project: {
-                        _reconcileUser: 0,
-                        _reconcileUserDoc: 0,
-                      },
+      statusFilter === "needs_reconciliation"
+        ? PaymentRequest.aggregate([
+            ...reconciliationPipelineStages,
+            {
+              $facet: {
+                total: [{ $count: "count" }],
+                rows: [
+                  { $sort: { createdAt: -1 } },
+                  { $skip: (page - 1) * limit },
+                  { $limit: limit },
+                  {
+                    $project: {
+                      _reconcileUser: 0,
+                      _reconcileUserDoc: 0,
                     },
-                  ]
-                : [{ $limit: 0 }],
-          },
-        },
-      ]),
+                  },
+                ],
+              },
+            },
+          ])
+        : PaymentRequest.aggregate([
+            ...reconciliationPipelineStages,
+            { $count: "count" },
+          ]),
     ]);
 
     const reconciliationCount =
-      reconciliationAgg?.[0]?.total?.[0]?.count ?? 0;
+      statusFilter === "needs_reconciliation"
+        ? (reconciliationAgg?.[0]?.total?.[0]?.count ?? 0)
+        : (reconciliationAgg?.[0]?.count ?? 0);
 
     const sourceDocs =
       statusFilter === "needs_reconciliation"
