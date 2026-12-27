@@ -220,7 +220,7 @@ export default function NewDashboardPage() {
           </a>
 
           <a
-            href="https://analytics.google.com"
+            href="https://analytics.google.com/analytics/web/#/a422003628p571656116/reports/intelligenthome"
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-1.5 bg-zinc-900 border border-zinc-800 text-zinc-200 hover:text-white px-3.5 py-2 rounded-lg text-xs font-semibold hover:bg-zinc-800 transition-colors"

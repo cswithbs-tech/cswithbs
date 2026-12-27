@@ -42,7 +42,7 @@ export default function TrackingDisabledView({
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
           <a
-            href="https://analytics.google.com"
+            href="https://analytics.google.com/analytics/web/#/a422003628p571656116/reports/intelligenthome"
             target="_blank"
             rel="noopener noreferrer"
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-100 text-sm font-semibold hover:bg-zinc-700 transition-colors"

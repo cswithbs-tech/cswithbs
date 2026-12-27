@@ -18,10 +18,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   
   const publishedFilter = buildPublishedFilter();
 
-  // Fetch Published AND 'Lazy Published' Scheduled Posts
+  // Fetch Published AND 'Lazy Published' Scheduled public Posts (exclude noindex & paywalled)
   const posts = await Post.find({
-    ...publishedFilter,
     noindex: { $ne: true },
+    $and: [
+      publishedFilter,
+      {
+        $or: [
+          { isRestricted: { $ne: true } },
+          { isFreePreview: true },
+        ],
+      },
+    ],
   }).sort({ updatedAt: -1 }).select('slug updatedAt').lean();
 
   const blogEntries: MetadataRoute.Sitemap = posts.map((post: any) => ({
