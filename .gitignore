@@ -72,3 +72,8 @@ docs/
 cswithbs_demo/
 scripts/
 .vercel
+
+# ===========================
+# Local n8n server (NEVER commit)
+# ===========================
+/n8n-local/

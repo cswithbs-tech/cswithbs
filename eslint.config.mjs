@@ -16,6 +16,7 @@ const eslintConfig = defineConfig([
     "scripts/**",
     "scratch/**",
     "docs/**",
+    "n8n-local/**",
   ]),
 ]);
 
