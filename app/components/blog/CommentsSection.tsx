@@ -31,6 +31,7 @@ export const CommentsSection = ({
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [newComment, setNewComment] = useState("");
+  const [submitError, setSubmitError] = useState("");
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const router = useRouter();
@@ -80,6 +81,7 @@ export const CommentsSection = ({
     if (!newComment.trim()) return;
 
     setSubmitting(true);
+    setSubmitError("");
     try {
       const res = await fetch("/api/comments", {
         method: "POST",
@@ -92,9 +94,12 @@ export const CommentsSection = ({
         setComments((prev) => [comment, ...prev]);
         setTotalCount((prev) => prev + 1);
         setNewComment("");
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setSubmitError(errData?.error || "Could not post your comment. Please try again.");
       }
-    } catch (error) {
-      console.error("Failed to post comment");
+    } catch {
+      setSubmitError("Network error while posting comment. Please try again.");
     } finally {
       setSubmitting(false);
     }
@@ -141,8 +146,16 @@ export const CommentsSection = ({
                   className="w-full bg-transparent border-0 text-white light:text-foreground placeholder:text-zinc-500 light:placeholder:text-muted focus:ring-0 focus:outline-none resize-none h-24 p-0 text-base"
                   placeholder="Share your thoughts..."
                   value={newComment}
-                  onChange={(e) => setNewComment(e.target.value)}
+                  onChange={(e) => {
+                    setNewComment(e.target.value);
+                    if (submitError) setSubmitError("");
+                  }}
                 />
+                {submitError && (
+                  <p className="mt-2 text-xs font-medium text-rose-400 light:text-rose-600" role="alert">
+                    {submitError}
+                  </p>
+                )}
                 <div className="flex justify-between items-center mt-4 border-t border-white/5 light:border-border pt-4">
                   <span className="text-xs text-zinc-500 light:text-muted">
                     Be respectful and constructive.

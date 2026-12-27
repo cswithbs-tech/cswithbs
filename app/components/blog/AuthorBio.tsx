@@ -32,6 +32,24 @@ interface AuthorBioProps {
 export const AuthorBio = ({ author, authorPosts = [] }: AuthorBioProps) => {
   const defaultSignature = `${author.name} is a contributor at CSwithBS, exploring the intersection of modern technology, scientific discovery, and human philosophy.`;
 
+  const safeExternalUrl = (raw?: string): string | null => {
+    if (!raw) return null;
+    try {
+      const parsed = new URL(raw.trim());
+      return parsed.protocol === "https:" || parsed.protocol === "http:"
+        ? parsed.toString()
+        : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const twitterUrl = safeExternalUrl(author.socialLinks?.twitter);
+  const linkedinUrl = safeExternalUrl(author.socialLinks?.linkedin);
+  const githubUrl = safeExternalUrl(author.socialLinks?.github);
+  const facebookUrl = safeExternalUrl(author.socialLinks?.facebook);
+  const websiteUrl = safeExternalUrl(author.socialLinks?.website);
+
   return (
     <div className="mt-24 space-y-12 text-left">
       {/* Minimalist Signature */}
@@ -74,46 +92,51 @@ export const AuthorBio = ({ author, authorPosts = [] }: AuthorBioProps) => {
             </Link>
 
             <div className="flex items-center gap-3 opacity-40 hover:opacity-100 transition-opacity">
-              {author.socialLinks?.twitter && (
+              {twitterUrl && (
                 <a
-                  href={author.socialLinks.twitter}
+                  href={twitterUrl}
                   target="_blank"
+                  rel="noopener noreferrer"
                   className="hover:text-white light:hover:text-foreground transition-colors"
                 >
                   <Twitter size={14} />
                 </a>
               )}
-              {author.socialLinks?.linkedin && (
+              {linkedinUrl && (
                 <a
-                  href={author.socialLinks.linkedin}
+                  href={linkedinUrl}
                   target="_blank"
+                  rel="noopener noreferrer"
                   className="hover:text-white light:hover:text-foreground transition-colors"
                 >
                   <Linkedin size={14} />
                 </a>
               )}
-              {author.socialLinks?.github && (
+              {githubUrl && (
                 <a
-                  href={author.socialLinks.github}
+                  href={githubUrl}
                   target="_blank"
+                  rel="noopener noreferrer"
                   className="hover:text-white light:hover:text-foreground transition-colors"
                 >
                   <Github size={14} />
                 </a>
               )}
-              {author.socialLinks?.facebook && (
+              {facebookUrl && (
                 <a
-                  href={author.socialLinks.facebook}
+                  href={facebookUrl}
                   target="_blank"
+                  rel="noopener noreferrer"
                   className="hover:text-white light:hover:text-foreground transition-colors"
                 >
                   <Facebook size={14} />
                 </a>
               )}
-              {author.socialLinks?.website && (
+              {websiteUrl && (
                 <a
-                  href={author.socialLinks.website}
+                  href={websiteUrl}
                   target="_blank"
+                  rel="noopener noreferrer"
                   className="hover:text-white light:hover:text-foreground transition-colors"
                 >
                   <Globe size={14} />

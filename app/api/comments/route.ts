@@ -7,7 +7,7 @@ import Post from '@/models/Post';
 import Setting from '@/models/Setting';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
-import { getClientIp } from '@/lib/security';
+import { getClientIp, PayloadTooLargeError, readBodyWithinLimit } from '@/lib/security';
 import { checkSharedRateLimit } from '@/lib/rate-limit';
 import { normalizeRoles } from '@/lib/authz';
 import { buildPublishedFilter } from '@/lib/publication';
@@ -126,7 +126,33 @@ export async function POST(req: Request) {
       );
     }
 
-    const body = await req.json().catch(() => ({}));
+    const contentLengthHeader = req.headers.get('content-length');
+    if (contentLengthHeader) {
+      const contentLength = Number(contentLengthHeader);
+      if (Number.isFinite(contentLength) && contentLength > 16 * 1024) {
+        return NextResponse.json({ error: 'Comment payload is too large.' }, { status: 413 });
+      }
+    }
+
+    let rawBody: Uint8Array;
+    try {
+      rawBody = await readBodyWithinLimit(req, 16 * 1024);
+    } catch (readErr) {
+      if (readErr instanceof PayloadTooLargeError) {
+        return NextResponse.json({ error: 'Comment payload is too large.' }, { status: 413 });
+      }
+      return NextResponse.json({ error: 'Failed to read request body.' }, { status: 400 });
+    }
+
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(Buffer.from(rawBody).toString('utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON payload.' }, { status: 400 });
+    }
     const content = typeof body?.content === 'string' ? body.content.trim().slice(0, 2000) : '';
     const postId = typeof body?.postId === 'string' ? body.postId.trim() : '';
 

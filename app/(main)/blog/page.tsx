@@ -348,7 +348,6 @@ export default async function BlogPage(props: {
               <div className="flex items-center justify-between pb-6 border-b border-white/10 light:border-border">
                 <h2 className="text-2xl font-bold text-white light:text-foreground flex items-center gap-2">
                   <span className="w-2 h-8 bg-accent rounded-sm"></span>
-                  <span className="w-2 h-8 bg-accent rounded-sm"></span>
                   {filterLabel ||
                     (isFiltering ? "Search Results" : "Latest Articles")}
                 </h2>

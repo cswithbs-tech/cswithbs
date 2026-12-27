@@ -8,10 +8,12 @@ import { notFound } from "next/navigation";
 export const revalidate = 3600; // Edge-cache course sidebar for 1 hour (revalidated on edits)
 
 async function getCourseData(courseSlug: string) {
+  if (process.env.SKIP_DB_STATIC_PARAMS === "true") return null;
+
   await dbConnect();
 
-  // 1. Fetch Subject
-  const subject = await Subject.findOne({ slug: courseSlug }).lean();
+  // 1. Fetch published Subject only (matches page.tsx strict published filter)
+  const subject = await Subject.findOne({ slug: courseSlug, status: "published" }).lean();
   if (!subject) return null;
 
   // 2. Fetch Chapters for this subject
