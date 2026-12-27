@@ -675,3 +675,45 @@ img.is-uploading {
 [data-theme="light"] .cswithbs-components tbody tr:hover {
   background-color: rgba(24, 22, 19, 0.03);
 }
+
+/* Mobile reading optimization for course lessons (crisp sans + hyphenated justify) */
+@media (max-width: 767px) {
+  .prose-article,
+  .cswithbs-components {
+    font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+    font-size: 16px;
+    line-height: 1.68;
+    font-weight: 400;
+  }
+
+  .prose-article p,
+  .cswithbs-components p {
+    text-align: justify;
+    text-justify: inter-word;
+    -webkit-hyphens: auto;
+    hyphens: auto;
+    overflow-wrap: break-word;
+  }
+
+  .prose-article blockquote p,
+  .prose-article td p,
+  .prose-article th p,
+  .prose-article li p,
+  .cswithbs-components blockquote p,
+  .cswithbs-components td p,
+  .cswithbs-components th p,
+  .cswithbs-components li p,
+  .prose-article figcaption {
+    text-align: left;
+    -webkit-hyphens: none;
+    hyphens: none;
+  }
+
+  .prose-article h1,
+  .prose-article h2,
+  .prose-article h3,
+  .prose-article h4 {
+    text-align: left;
+    font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+  }
+}

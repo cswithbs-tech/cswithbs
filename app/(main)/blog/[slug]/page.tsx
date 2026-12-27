@@ -351,12 +351,12 @@ export default async function BlogPostPage({
         </Container>
       </div>
 
-      <Container className="py-16">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-16">
+      <Container className="py-10 md:py-16 !px-4 sm:!px-6 md:!px-12 lg:!px-20">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16">
           {/* Main Content */}
           <article className="lg:col-span-8 flex flex-col">
             {/* Breadcrumbs */}
-            <div className="flex items-center gap-3 text-[11px] text-zinc-500 light:text-muted mb-12 uppercase tracking-[0.2em] font-bold">
+            <div className="flex items-center gap-3 text-[11px] text-zinc-500 light:text-muted mb-6 md:mb-12 uppercase tracking-[0.2em] font-bold">
               <Link href="/" className="hover:text-accent transition-colors">
                 Home
               </Link>
@@ -375,7 +375,7 @@ export default async function BlogPostPage({
 
             <div className="max-w-3xl">
               {/* Intro (Bold) */}
-              <p className="text-xl font-serif text-white/90 light:text-foreground/90 mb-12 italic leading-relaxed opacity-90">
+              <p className="text-[16.5px] md:text-xl font-sans md:font-serif text-white/90 light:text-foreground/90 mb-8 md:mb-12 italic leading-relaxed opacity-90">
                 {post.excerpt}
               </p>
 

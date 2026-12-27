@@ -731,3 +731,61 @@
 [data-theme="light"] .prose-article figcaption {
   color: #655E56;
 }
+
+/* ==========================================================================
+   MOBILE READING OPTIMIZATION (GFG-style crispness + smart hyphenation)
+   ========================================================================== */
+@media (max-width: 767px) {
+  .prose-article {
+    font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+    font-size: 16px;
+    line-height: 1.68;
+    font-weight: 400;
+    letter-spacing: -0.005em;
+  }
+
+  .prose-article p {
+    text-align: justify;
+    text-justify: inter-word;
+    -webkit-hyphens: auto;
+    hyphens: auto;
+    overflow-wrap: break-word;
+    margin-top: 0.9em;
+    margin-bottom: 0.9em;
+  }
+
+  .prose-article blockquote p,
+  .prose-article td p,
+  .prose-article th p,
+  .prose-article li p,
+  .prose-article figcaption {
+    text-align: left;
+    -webkit-hyphens: none;
+    hyphens: none;
+  }
+
+  .prose-article h1,
+  .prose-article h2,
+  .prose-article h3,
+  .prose-article h4 {
+    text-align: left;
+    font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+    letter-spacing: -0.02em;
+  }
+
+  .prose-article h1 { font-size: 1.65em; margin-top: 1.25em; }
+  .prose-article h2 { font-size: 1.38em; margin-top: 1.35em; }
+  .prose-article h3 { font-size: 1.18em; margin-top: 1.25em; }
+
+  .prose-article ul,
+  .prose-article ol {
+    padding-left: 1.35em;
+    margin: 0.95em 0;
+  }
+
+  .prose-article li {
+    line-height: 1.6;
+    margin-top: 0.3em;
+    margin-bottom: 0.3em;
+  }
+}

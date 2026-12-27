@@ -12,7 +12,7 @@ interface ThemeContextValue {
   isPublicRoute: boolean;
 }
 
-const STORAGE_KEY = "cswithbs_theme";
+const STORAGE_KEY = "cswithbs_theme_v2";
 const THEME_EVENT = "cswithbs-theme-change";
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
@@ -36,14 +36,14 @@ function subscribeTheme(callback: () => void): () => void {
 
 function getThemeSnapshot(): ThemeMode {
   try {
-    return localStorage.getItem(STORAGE_KEY) === "light" ? "light" : "dark";
+    return localStorage.getItem(STORAGE_KEY) === "dark" ? "dark" : "light";
   } catch {
-    return "dark";
+    return "light";
   }
 }
 
 function getServerThemeSnapshot(): ThemeMode {
-  return "dark";
+  return "light";
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {

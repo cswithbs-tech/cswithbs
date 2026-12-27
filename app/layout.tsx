@@ -65,7 +65,7 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const themeInitScript = `(function(){try{var p=location.pathname||'';if(p.startsWith('/admin')||p.startsWith('/writers-hub')){document.documentElement.dataset.theme='dark';return;}var t=localStorage.getItem('cswithbs_theme');document.documentElement.dataset.theme=(t==='light')?'light':'dark';}catch(e){document.documentElement.dataset.theme='dark';}})();`;
+  const themeInitScript = `(function(){try{var p=location.pathname||'';if(p.startsWith('/admin')||p.startsWith('/writers-hub')){document.documentElement.dataset.theme='dark';return;}var t=localStorage.getItem('cswithbs_theme_v2');document.documentElement.dataset.theme=(t==='dark')?'dark':'light';}catch(e){document.documentElement.dataset.theme='light';}})();`;
 
   return (
     <html lang="en" suppressHydrationWarning>
