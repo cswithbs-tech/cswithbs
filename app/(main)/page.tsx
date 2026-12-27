@@ -3,6 +3,7 @@ import { Button } from "@/app/components/ui/Button";
 import Link from "next/link";
 import Image from "next/image";
 import dbConnect from "@/lib/db";
+import { buildPublishedSubjectFilter } from "@/lib/publication";
 import Note from "@/models/Note";
 import Collaboration from "@/models/Collaboration";
 import { NewsletterForm } from "@/app/components/NewsletterForm";
@@ -38,7 +39,7 @@ async function getLandingData() {
         .select("title slug excerpt subject createdAt")
         .populate("subject", "name slug")
         .lean(),
-      Subject.find({ status: "published" })
+      Subject.find(buildPublishedSubjectFilter())
         .sort({ name: 1 })
         .limit(4)
         .select("name slug description icon")

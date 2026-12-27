@@ -34,6 +34,22 @@ export function buildPublicFeedFilter(now: Date = new Date()) {
 }
 
 /**
+ * Returns a MongoDB filter matching publicly visible Subjects (courses).
+ * Treats legacy documents with missing/null `status` as published (matching Writers Hub UI),
+ * while strictly excluding `"draft"` and `"archived"`.
+ */
+export function buildPublishedSubjectFilter() {
+  return { status: { $nin: ["draft", "archived"] } };
+}
+
+/**
+ * Checks in memory whether a Subject status is publicly visible.
+ */
+export function isSubjectPublished(status?: string | null): boolean {
+  return status !== "draft" && status !== "archived";
+}
+
+/**
  * Checks in memory whether a document is currently publicly live.
  */
 export function isContentLive(

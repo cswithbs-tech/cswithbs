@@ -1,4 +1,5 @@
 import dbConnect from "@/lib/db";
+import { buildPublishedSubjectFilter } from "@/lib/publication";
 import Subject from "@/models/Subject";
 import Chapter from "@/models/Chapter";
 import Note from "@/models/Note";
@@ -13,7 +14,7 @@ async function getCourseData(courseSlug: string) {
   await dbConnect();
 
   // 1. Fetch published Subject only (matches page.tsx strict published filter)
-  const subject = await Subject.findOne({ slug: courseSlug, status: "published" }).lean();
+  const subject = await Subject.findOne({ slug: courseSlug, ...buildPublishedSubjectFilter() }).lean();
   if (!subject) return null;
 
   // 2. Fetch Chapters for this subject

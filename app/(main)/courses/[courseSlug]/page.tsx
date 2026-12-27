@@ -13,6 +13,7 @@ import {
   Download
 } from "lucide-react";
 import dbConnect from "@/lib/db";
+import { buildPublishedSubjectFilter } from "@/lib/publication";
 import Subject from "@/models/Subject";
 import Chapter from "@/models/Chapter";
 import Note from "@/models/Note";
@@ -30,7 +31,7 @@ export async function generateStaticParams() {
   if (process.env.SKIP_DB_STATIC_PARAMS === "true") return [];
   try {
     await dbConnect();
-    const subjects = await Subject.find({ status: "published" }).select("slug").lean();
+    const subjects = await Subject.find(buildPublishedSubjectFilter()).select("slug").lean();
     return subjects.map((subject: any) => ({
       courseSlug: subject.slug,
     }));
@@ -46,7 +47,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { courseSlug } = await params;
   await dbConnect();
-  const subject = await Subject.findOne({ slug: courseSlug, status: "published" }).lean();
+  const subject = await Subject.findOne({ slug: courseSlug, ...buildPublishedSubjectFilter() }).lean();
 
   if (!subject) {
     return {
@@ -79,7 +80,7 @@ export async function generateMetadata({
 async function getCourseData(courseSlug: string) {
   await dbConnect();
 
-  const subject = await Subject.findOne({ slug: courseSlug, status: "published" }).lean();
+  const subject = await Subject.findOne({ slug: courseSlug, ...buildPublishedSubjectFilter() }).lean();
   if (!subject) return null;
 
   const chapters = await Chapter.find({ subject: subject._id })

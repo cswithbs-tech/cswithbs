@@ -8,6 +8,7 @@ import {
   BookOpen,
 } from "lucide-react";
 import dbConnect from "@/lib/db";
+import { buildPublishedSubjectFilter } from "@/lib/publication";
 import Subject from "@/models/Subject";
 import "@/models/Chapter";
 import Note from "@/models/Note";
@@ -49,7 +50,7 @@ export async function generateStaticParams() {
   try {
     await dbConnect();
     const now = new Date();
-    const activeSubjects = (await Subject.find({ status: "published" })
+    const activeSubjects = (await Subject.find(buildPublishedSubjectFilter())
       .select("_id slug")
       .lean()) as unknown as LeanSubjectRef[];
 
@@ -89,7 +90,7 @@ export async function generateMetadata({
   await dbConnect();
   const subject = await Subject.findOne({
     slug: courseSlug,
-    status: "published",
+    ...buildPublishedSubjectFilter(),
   })
     .select("name")
     .lean();
@@ -135,7 +136,7 @@ async function getNoteData(subjectSlug: string, noteSlug: string) {
 
   const subject = await Subject.findOne({
     slug: subjectSlug,
-    status: "published",
+    ...buildPublishedSubjectFilter(),
   }).lean();
   if (!subject) return null;
 

@@ -10,6 +10,7 @@ import {
   hasActiveProAccess,
   sanitizeResourcesForViewer,
 } from "@/lib/pro-settings";
+import { isSubjectPublished } from "@/lib/publication";
 
 export const dynamic = "force-dynamic";
 
@@ -86,7 +87,7 @@ export async function GET(request: Request) {
       roles.includes("WRITER") &&
       Boolean(note.author && String(note.author) === String(dbUser._id));
 
-    if ((!isLive || subject?.status !== "published") && !isAdminUser && !isAuthorWriter) {
+    if ((!isLive || !isSubjectPublished(subject?.status)) && !isAdminUser && !isAuthorWriter) {
       return NextResponse.json({ error: "Note not found" }, { status: 404 });
     }
 

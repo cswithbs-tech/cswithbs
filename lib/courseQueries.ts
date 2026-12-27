@@ -1,4 +1,5 @@
 import dbConnect from "@/lib/db";
+import { buildPublishedSubjectFilter } from "@/lib/publication";
 import Subject from "@/models/Subject";
 import Chapter from "@/models/Chapter";
 import Note from "@/models/Note";
@@ -38,7 +39,7 @@ export async function getPublishedSubjectsWithCounts(): Promise<{
   const now = new Date();
 
   const [subjects, chapterCounts, noteCounts] = await Promise.all([
-    Subject.find({ status: "published" }).sort({ createdAt: -1 }).lean(),
+    Subject.find(buildPublishedSubjectFilter()).sort({ createdAt: -1 }).lean(),
     Chapter.aggregate([
       { $group: { _id: "$subject", count: { $sum: 1 } } },
     ]),

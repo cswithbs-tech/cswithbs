@@ -4,7 +4,7 @@ import dbConnect from '@/lib/db';
 import Post from '@/models/Post';
 import Subject from '@/models/Subject';
 import Note from '@/models/Note';
-import { buildPublishedFilter } from '@/lib/publication';
+import { buildPublishedFilter, buildPublishedSubjectFilter } from '@/lib/publication';
 
 const BASE_URL = 'https://www.cswithbs.com'; // Production URL
 
@@ -32,9 +32,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }));
 
 
-  // Fetch Courses (Subjects) — only published, public courses
+  // Fetch Courses (Subjects) — only published (incl. legacy missing-status), public courses
   const subjects = await Subject.find({
-    status: 'published',
+    ...buildPublishedSubjectFilter(),
     isRestricted: { $ne: true },
   }).select('_id slug updatedAt').lean();
   const activeSubjectIds = subjects.map((s: any) => s._id);
