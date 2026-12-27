@@ -10,6 +10,7 @@ import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import { getClientIp } from '@/lib/security';
 import { checkSharedRateLimit } from '@/lib/rate-limit';
 import { normalizeRoles } from '@/lib/authz';
+import { buildPublishedFilter } from '@/lib/publication';
 
 function serializeComment(comment: Record<string, unknown>) {
   const rawAuthor = comment.author;
@@ -63,6 +64,12 @@ export async function GET(req: Request) {
         : DEFAULT_COMMENTS_LIMIT;
 
     await dbConnect();
+
+    const isPostLive = await Post.exists({ _id: postId, ...buildPublishedFilter() });
+    if (!isPostLive) {
+      return NextResponse.json({ error: 'Post not found' }, { status: 404 });
+    }
+
     const filter = { post: postId, status: 'approved' };
 
     const [comments, total] = await Promise.all([

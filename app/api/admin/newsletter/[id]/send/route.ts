@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import mongoose from "mongoose";
 import { NextResponse } from "next/server";
 import dbConnect from "@/lib/db";
@@ -391,7 +392,21 @@ export async function POST(
           });
 
           try {
-            const { data, error } = await resend.batch.send(batchPayload);
+            const batchDigest = crypto
+              .createHash("sha256")
+              .update(
+                chunk
+                  .map((sub: any) => String(sub.email).toLowerCase().trim())
+                  .sort()
+                  .join(","),
+              )
+              .digest("hex")
+              .slice(0, 32);
+            const idempotencyKey = `newsletter:${id}:${batchDigest}`;
+
+            const { data, error } = await resend.batch.send(batchPayload, {
+              idempotencyKey,
+            });
             if (error) {
               console.error(`Resend batch send error at chunk starting ${i}:`, error);
               quotaErrorOccurred = true;

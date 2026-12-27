@@ -113,11 +113,21 @@ export async function POST(
           });
         }
 
-        const updatedPost = await Post.findOneAndUpdate(
-          { _id: id, likes: { $gt: 0 } },
-          { $inc: { likes: -1 } },
-          { new: true },
-        ).select("likes");
+        let updatedPost;
+        try {
+          updatedPost = await Post.findOneAndUpdate(
+            { _id: id, likes: { $gt: 0 } },
+            { $inc: { likes: -1 } },
+            { new: true },
+          ).select("likes");
+        } catch (decErr) {
+          // Compensate so guest like record and counter do not drift
+          await GuestPostLike.create({
+            postId: postObjId,
+            guestIdHash: hashGuestToken(existingToken),
+          }).catch(() => {});
+          throw decErr;
+        }
 
         return NextResponse.json({
           likes: updatedPost ? updatedPost.likes : existingPost.likes,
@@ -144,11 +154,17 @@ export async function POST(
 
       let likes = existingPost.likes;
       if (inserted) {
-        const updatedPost = await Post.findByIdAndUpdate(
-          id,
-          { $inc: { likes: 1 } },
-          { new: true },
-        ).select("likes");
+        let updatedPost;
+        try {
+          updatedPost = await Post.findByIdAndUpdate(
+            id,
+            { $inc: { likes: 1 } },
+            { new: true },
+          ).select("likes");
+        } catch (incErr) {
+          await GuestPostLike.deleteOne({ postId: postObjId, guestIdHash }).catch(() => {});
+          throw incErr;
+        }
         if (!updatedPost) {
           await GuestPostLike.deleteOne({ postId: postObjId, guestIdHash });
           return NextResponse.json({ error: "Post not found" }, { status: 404 });
@@ -189,11 +205,17 @@ export async function POST(
 
       if (!updatedUser) return null;
 
-      const updatedPost = await Post.findByIdAndUpdate(
-        id,
-        { $inc: { likes: 1 } },
-        { new: true }
-      ).select("likes");
+      let updatedPost;
+      try {
+        updatedPost = await Post.findByIdAndUpdate(
+          id,
+          { $inc: { likes: 1 } },
+          { new: true }
+        ).select("likes");
+      } catch (incErr) {
+        await User.findByIdAndUpdate(userId, { $pull: { likedPosts: postObjId } }).catch(() => {});
+        throw incErr;
+      }
 
       if (!updatedPost) {
         await User.findByIdAndUpdate(userId, { $pull: { likedPosts: postObjId } });
@@ -212,11 +234,17 @@ export async function POST(
 
       if (!updatedUser) return null;
 
-      let updatedPost = await Post.findOneAndUpdate(
-        { _id: id, likes: { $gt: 0 } },
-        { $inc: { likes: -1 } },
-        { new: true }
-      ).select("likes");
+      let updatedPost;
+      try {
+        updatedPost = await Post.findOneAndUpdate(
+          { _id: id, likes: { $gt: 0 } },
+          { $inc: { likes: -1 } },
+          { new: true }
+        ).select("likes");
+      } catch (decErr) {
+        await User.findByIdAndUpdate(userId, { $addToSet: { likedPosts: postObjId } }).catch(() => {});
+        throw decErr;
+      }
 
       if (!updatedPost) {
         updatedPost = await Post.findById(id).select("likes");

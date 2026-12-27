@@ -21,8 +21,11 @@ export interface IPaymentRequest extends Document {
   fulfillmentAttempts?: number;
   fulfillmentLastError?: string;
   fulfillmentLockedAt?: Date | null;
+  fulfillmentLockToken?: string;
   fulfilledAt?: Date | null;
   notificationSentAt?: Date | null;
+  notificationLockedAt?: Date | null;
+  notificationLockToken?: string;
   adminNote?: string;
   reviewedBy?: string;
   reviewedAt?: Date | null;
@@ -114,6 +117,10 @@ const PaymentRequestSchema = new Schema<IPaymentRequest>(
       type: Date,
       default: null,
     },
+    fulfillmentLockToken: {
+      type: String,
+      default: "",
+    },
     fulfilledAt: {
       type: Date,
       default: null,
@@ -121,6 +128,14 @@ const PaymentRequestSchema = new Schema<IPaymentRequest>(
     notificationSentAt: {
       type: Date,
       default: null,
+    },
+    notificationLockedAt: {
+      type: Date,
+      default: null,
+    },
+    notificationLockToken: {
+      type: String,
+      default: "",
     },
     adminNote: {
       type: String,

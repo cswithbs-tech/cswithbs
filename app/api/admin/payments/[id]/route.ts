@@ -39,8 +39,11 @@ function toPaymentRecord(doc: Record<string, unknown> | null): ManualPaymentReco
     fulfillmentAttempts: typeof doc.fulfillmentAttempts === "number" ? doc.fulfillmentAttempts : 0,
     fulfillmentLastError: typeof doc.fulfillmentLastError === "string" ? doc.fulfillmentLastError : "",
     fulfillmentLockedAt: (doc.fulfillmentLockedAt as Date | string | null | undefined) ?? null,
+    fulfillmentLockToken: typeof doc.fulfillmentLockToken === "string" ? doc.fulfillmentLockToken : "",
     fulfilledAt: (doc.fulfilledAt as Date | string | null | undefined) ?? null,
     notificationSentAt: (doc.notificationSentAt as Date | string | null | undefined) ?? null,
+    notificationLockedAt: (doc.notificationLockedAt as Date | string | null | undefined) ?? null,
+    notificationLockToken: typeof doc.notificationLockToken === "string" ? doc.notificationLockToken : "",
     adminNote: typeof doc.adminNote === "string" ? doc.adminNote : "",
     reviewedBy: typeof doc.reviewedBy === "string" ? doc.reviewedBy : "",
     reviewedAt: doc.reviewedAt ? new Date(doc.reviewedAt as Date | string) : null,
@@ -61,7 +64,7 @@ function createMongooseStore(): ManualPaymentStore {
     async findPaymentById(id) {
       const doc = await PaymentRequest.findById(id)
         .select(
-          "user method status utrNumber fulfillmentStatus fulfillmentAttempts fulfillmentLastError fulfillmentLockedAt fulfilledAt notificationSentAt adminNote reviewedBy reviewedAt",
+          "user method status utrNumber fulfillmentStatus fulfillmentAttempts fulfillmentLastError fulfillmentLockedAt fulfillmentLockToken fulfilledAt notificationSentAt notificationLockedAt notificationLockToken adminNote reviewedBy reviewedAt",
         )
         .lean();
       return toPaymentRecord(doc as Record<string, unknown> | null);
@@ -78,6 +81,7 @@ function createMongooseStore(): ManualPaymentStore {
       allowRetryApproved,
       staleBefore,
       now,
+      lockToken,
       reviewer,
       adminNote,
     }) {
@@ -113,6 +117,7 @@ function createMongooseStore(): ManualPaymentStore {
             status: "approved",
             fulfillmentStatus: "processing",
             fulfillmentLockedAt: now,
+            fulfillmentLockToken: lockToken,
             fulfillmentLastError: "",
             adminNote,
             reviewedBy: reviewer,
@@ -125,30 +130,50 @@ function createMongooseStore(): ManualPaymentStore {
 
       return toPaymentRecord(doc as Record<string, unknown> | null);
     },
-    async markFulfilled({ id, now }) {
-      await PaymentRequest.findOneAndUpdate(
-        { _id: id, status: "approved", method: "upi_request" },
+    async markFulfilled({ id, lockToken, now }) {
+      const doc = await PaymentRequest.findOneAndUpdate(
+        {
+          _id: id,
+          status: "approved",
+          method: "upi_request",
+          fulfillmentLockToken: lockToken,
+        },
         {
           $set: {
             fulfillmentStatus: "fulfilled",
             fulfillmentLockedAt: null,
+            fulfillmentLockToken: "",
             fulfilledAt: now,
             fulfillmentLastError: "",
           },
         },
-      );
+        { new: true },
+      )
+        .select("_id")
+        .lean();
+      return Boolean(doc);
     },
-    async markFulfillmentFailed({ id, errorCode }) {
-      await PaymentRequest.findOneAndUpdate(
-        { _id: id, status: "approved", method: "upi_request" },
+    async markFulfillmentFailed({ id, lockToken, errorCode }) {
+      const doc = await PaymentRequest.findOneAndUpdate(
+        {
+          _id: id,
+          status: "approved",
+          method: "upi_request",
+          fulfillmentLockToken: lockToken,
+        },
         {
           $set: {
             fulfillmentStatus: "failed",
             fulfillmentLockedAt: null,
+            fulfillmentLockToken: "",
             fulfillmentLastError: errorCode,
           },
         },
-      );
+        { new: true },
+      )
+        .select("_id")
+        .lean();
+      return Boolean(doc);
     },
     async claimForRejection({ id, now, reviewer, adminNote }) {
       const doc = await PaymentRequest.findOneAndUpdate(
@@ -182,20 +207,50 @@ function createMongooseStore(): ManualPaymentStore {
         .lean();
       return toUserRecord(doc as Record<string, unknown> | null);
     },
-    async claimNotificationSend(id, now) {
+    async claimNotificationSend({ id, now, staleBefore, lockToken }) {
       const doc = await PaymentRequest.findOneAndUpdate(
-        { _id: id, notificationSentAt: null },
-        { $set: { notificationSentAt: now } },
+        {
+          _id: id,
+          notificationSentAt: null,
+          $or: [
+            { notificationLockedAt: null },
+            { notificationLockedAt: { $exists: false } },
+            { notificationLockedAt: { $lt: staleBefore } },
+          ],
+        },
+        {
+          $set: {
+            notificationLockedAt: now,
+            notificationLockToken: lockToken,
+          },
+        },
         { new: true },
       )
         .select("_id")
         .lean();
       return Boolean(doc);
     },
-    async releaseNotificationClaim(id, claimedAt) {
+    async markNotificationSent({ id, lockToken, now }) {
       await PaymentRequest.findOneAndUpdate(
-        { _id: id, notificationSentAt: claimedAt },
-        { $set: { notificationSentAt: null } },
+        { _id: id, notificationLockToken: lockToken },
+        {
+          $set: {
+            notificationSentAt: now,
+            notificationLockedAt: null,
+            notificationLockToken: "",
+          },
+        },
+      );
+    },
+    async releaseNotificationClaim({ id, lockToken }) {
+      await PaymentRequest.findOneAndUpdate(
+        { _id: id, notificationLockToken: lockToken },
+        {
+          $set: {
+            notificationLockedAt: null,
+            notificationLockToken: "",
+          },
+        },
       );
     },
     async createNotification({ recipient, title, message, link }) {

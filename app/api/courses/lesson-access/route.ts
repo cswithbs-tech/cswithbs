@@ -52,7 +52,7 @@ export async function GET(request: Request) {
     }
 
     const note = await Note.findById(noteId)
-      .select("content contentJson resources status scheduledPublishDate subject level isRestricted isFreePreview")
+      .select("content contentJson resources status scheduledPublishDate subject level isRestricted isFreePreview author")
       .populate("subject", "status level isRestricted")
       .lean();
 
@@ -79,7 +79,14 @@ export async function GET(request: Request) {
       new Date(note.scheduledPublishDate) <= new Date();
     const isLive = note.status === "published" || isScheduledLive;
 
-    if ((!isLive || subject?.status !== "published") && !isPrivileged) {
+    const isAdminUser = roles.some((r: string) =>
+      ["ADMIN", "SUPER_ADMIN"].includes(r),
+    );
+    const isAuthorWriter =
+      roles.includes("WRITER") &&
+      Boolean(note.author && String(note.author) === String(dbUser._id));
+
+    if ((!isLive || subject?.status !== "published") && !isAdminUser && !isAuthorWriter) {
       return NextResponse.json({ error: "Note not found" }, { status: 404 });
     }
 

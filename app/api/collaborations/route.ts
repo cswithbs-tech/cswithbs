@@ -5,16 +5,16 @@ import dbConnect from "@/lib/db";
 import Collaboration from "@/models/Collaboration";
 import User from "@/models/User";
 import { revalidatePath } from "next/cache";
+import { isAdmin } from "@/lib/authz";
 
 // GET all collaborations
 export async function GET(req: NextRequest) {
   try {
     await dbConnect();
     const session = await getServerSession(authOptions);
-    const roles: string[] = Array.isArray((session?.user as any)?.roles) ? (session?.user as any).roles : [];
-    const isStaff = roles.some((r) => ["ADMIN", "SUPER_ADMIN", "WRITER"].includes(r.toUpperCase()));
+    const canViewUnpublished = isAdmin(session?.user as { roles?: unknown; role?: unknown } | undefined);
 
-    const query = isStaff ? {} : { status: "published" as const };
+    const query = canViewUnpublished ? {} : { status: "published" as const };
 
     const collaborations = await Collaboration.find(query)
       .populate("student", "name image username")

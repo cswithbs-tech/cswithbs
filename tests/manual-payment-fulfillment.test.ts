@@ -64,7 +64,7 @@ function createFakeStore(options?: {
     async findUserById(userId) {
       return user && user._id === userId ? { ...user, roles: [...(user.roles || [])] } : null;
     },
-    async claimForApproval({ id, allowRetryApproved, staleBefore, now, reviewer, adminNote }) {
+    async claimForApproval({ id, allowRetryApproved, staleBefore, now, lockToken, reviewer, adminNote }) {
       if (!payment || payment._id !== id || payment.method !== "upi_request") return null;
       if (!allowRetryApproved) {
         if (payment.status !== "pending") return null;
@@ -87,6 +87,7 @@ function createFakeStore(options?: {
       payment.status = "approved";
       payment.fulfillmentStatus = "processing";
       payment.fulfillmentLockedAt = now;
+      payment.fulfillmentLockToken = lockToken;
       payment.fulfillmentLastError = "";
       payment.fulfillmentAttempts = (payment.fulfillmentAttempts || 0) + 1;
       payment.adminNote = adminNote;
@@ -94,20 +95,26 @@ function createFakeStore(options?: {
       payment.reviewedAt = now;
       return { ...payment };
     },
-    async markFulfilled({ id, now }) {
-      if (payment && payment._id === id) {
-        payment.fulfillmentStatus = "fulfilled";
-        payment.fulfillmentLockedAt = null;
-        payment.fulfilledAt = now;
-        payment.fulfillmentLastError = "";
+    async markFulfilled({ id, lockToken, now }) {
+      if (!payment || payment._id !== id || payment.fulfillmentLockToken !== lockToken) {
+        return false;
       }
+      payment.fulfillmentStatus = "fulfilled";
+      payment.fulfillmentLockedAt = null;
+      payment.fulfillmentLockToken = "";
+      payment.fulfilledAt = now;
+      payment.fulfillmentLastError = "";
+      return true;
     },
-    async markFulfillmentFailed({ id, errorCode }) {
-      if (payment && payment._id === id) {
-        payment.fulfillmentStatus = "failed";
-        payment.fulfillmentLockedAt = null;
-        payment.fulfillmentLastError = errorCode;
+    async markFulfillmentFailed({ id, lockToken, errorCode }) {
+      if (!payment || payment._id !== id || payment.fulfillmentLockToken !== lockToken) {
+        return false;
       }
+      payment.fulfillmentStatus = "failed";
+      payment.fulfillmentLockedAt = null;
+      payment.fulfillmentLockToken = "";
+      payment.fulfillmentLastError = errorCode;
+      return true;
     },
     async claimForRejection({ id, now, reviewer, adminNote }) {
       if (!payment || payment._id !== id || payment.method !== "upi_request") return null;
@@ -138,19 +145,29 @@ function createFakeStore(options?: {
       user.roles = Array.from(new Set([...(user.roles || []), "PREMIUM"]));
       return { ...user, roles: [...user.roles] };
     },
-    async claimNotificationSend(id, now) {
+    async claimNotificationSend({ id, now, staleBefore, lockToken }) {
       if (!payment || payment._id !== id || payment.notificationSentAt) return false;
-      payment.notificationSentAt = now;
+      if (
+        payment.notificationLockedAt &&
+        new Date(payment.notificationLockedAt) >= staleBefore
+      ) {
+        return false;
+      }
+      payment.notificationLockedAt = now;
+      payment.notificationLockToken = lockToken;
       return true;
     },
-    async releaseNotificationClaim(id, claimedAt) {
-      if (
-        payment &&
-        payment._id === id &&
-        payment.notificationSentAt &&
-        new Date(payment.notificationSentAt).getTime() === claimedAt.getTime()
-      ) {
-        payment.notificationSentAt = null;
+    async markNotificationSent({ id, lockToken, now }) {
+      if (payment && payment._id === id && payment.notificationLockToken === lockToken) {
+        payment.notificationSentAt = now;
+        payment.notificationLockedAt = null;
+        payment.notificationLockToken = "";
+      }
+    },
+    async releaseNotificationClaim({ id, lockToken }) {
+      if (payment && payment._id === id && payment.notificationLockToken === lockToken) {
+        payment.notificationLockedAt = null;
+        payment.notificationLockToken = "";
       }
     },
     async createNotification() {
@@ -369,6 +386,43 @@ async function main() {
     assert.equal(retry.ok && retry.notificationSent, true);
     assert.equal(ctx.getNotificationsCreated(), 1);
     assert.equal(ctx.getGrantCalls(), 1);
+  });
+
+  await test("stale lockToken cannot overwrite newer retry and stale notification lease recovers after crash", async () => {
+    const now = new Date("2026-12-27T12:00:00.000Z");
+    const ctx = createFakeStore({
+      payment: {
+        status: "approved",
+        fulfillmentStatus: "processing",
+        fulfillmentLockedAt: now,
+        fulfillmentLockToken: "newer-token",
+        notificationSentAt: null,
+        notificationLockedAt: new Date(now.getTime() - PROCESSING_LEASE_MS - 1000),
+        notificationLockToken: "crashed-notif-token",
+      },
+    });
+    const staleWrite = await ctx.store.markFulfilled({
+      id: "payreq_1",
+      lockToken: "old-delayed-token",
+      now,
+    });
+    assert.equal(staleWrite, false);
+    assert.equal(ctx.getPayment()?.fulfillmentStatus, "processing");
+
+    // Simulate crashed notification lease recovery (notificationSentAt was never set)
+    await ctx.store.markFulfilled({
+      id: "payreq_1",
+      lockToken: "newer-token",
+      now,
+    });
+    const notifRetry = await retryManualUpiNotification({
+      store: ctx.store,
+      id: "payreq_1",
+      now,
+    });
+    assert.equal(notifRetry.ok, true);
+    assert.equal(ctx.getNotificationsCreated(), 1);
+    assert.ok(ctx.getPayment()?.notificationSentAt);
   });
 
   await test("rejects Razorpay rows and self-approval by non-SUPER_ADMIN, and reconciliation flags gaps", async () => {

@@ -7,6 +7,7 @@ import Collaboration from "@/models/Collaboration";
 import User from "@/models/User";
 import { pickAllowedFields } from "@/lib/security";
 import { revalidatePath } from "next/cache";
+import { isAdmin } from "@/lib/authz";
 
 export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   try {
@@ -20,9 +21,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
 
     if ((collab as any).status !== "published") {
       const session = await getServerSession(authOptions);
-      const roles: string[] = Array.isArray((session?.user as any)?.roles) ? (session?.user as any).roles : [];
-      const isStaff = roles.some((r) => ["ADMIN", "SUPER_ADMIN", "WRITER"].includes(r.toUpperCase()));
-      if (!session || !isStaff) {
+      if (!session || !isAdmin(session.user as { roles?: unknown; role?: unknown })) {
         return NextResponse.json({ error: "Not found" }, { status: 404 });
       }
     }

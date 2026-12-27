@@ -4,7 +4,10 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import dbConnect from "@/lib/db";
 import PaymentRequest from "@/models/PaymentRequest";
 import { getPaymentReferenceCode, hasActiveProAccess } from "@/lib/pro-settings";
-import { doesPaymentNeedReconciliation } from "@/lib/manual-payment-fulfillment";
+import {
+  doesPaymentNeedReconciliation,
+  PROCESSING_LEASE_MS,
+} from "@/lib/manual-payment-fulfillment";
 import { getPaymentScreenshotApiUrl } from "@/lib/payment-screenshot";
 import "@/models/User";
 
@@ -27,58 +30,130 @@ export async function GET(req: Request) {
 
     const { searchParams } = new URL(req.url);
     const statusFilter = searchParams.get("status");
+    const rawPage = Number.parseInt(searchParams.get("page") || "1", 10);
+    const rawLimit = Number.parseInt(searchParams.get("limit") || "100", 10);
+    const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 200) : 100;
 
     await dbConnect();
+
+    const staleBefore = new Date(Date.now() - PROCESSING_LEASE_MS);
+    const reconciliationPipelineStages = [
+      { $match: { status: "approved" } },
+      {
+        $lookup: {
+          from: "users",
+          localField: "user",
+          foreignField: "_id",
+          as: "_reconcileUser",
+        },
+      },
+      {
+        $addFields: {
+          _reconcileUserDoc: { $arrayElemAt: ["$_reconcileUser", 0] },
+        },
+      },
+      {
+        $match: {
+          $or: [
+            { _reconcileUserDoc: null },
+            { _reconcileUserDoc: { $exists: false } },
+            { fulfillmentStatus: "failed" },
+            {
+              fulfillmentStatus: "processing",
+              $or: [
+                { fulfillmentLockedAt: null },
+                { fulfillmentLockedAt: { $exists: false } },
+                { fulfillmentLockedAt: { $lt: staleBefore } },
+              ],
+            },
+            {
+              $and: [
+                { "_reconcileUserDoc.isPremium": { $ne: true } },
+                {
+                  $expr: {
+                    $not: {
+                      $anyElementTrue: {
+                        $map: {
+                          input: { $ifNull: ["$_reconcileUserDoc.roles", []] },
+                          as: "r",
+                          in: {
+                            $in: [
+                              { $toUpper: "$$r" },
+                              ["PREMIUM", "ADMIN", "SUPER_ADMIN", "WRITER"],
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ];
 
     const query: Record<string, string> = {};
     if (statusFilter && ["pending", "approved", "rejected"].includes(statusFilter)) {
       query.status = statusFilter;
-    } else if (statusFilter === "needs_reconciliation") {
-      query.status = "approved";
     }
 
-    const [requests, pendingCount, approvedCount, rejectedCount, approvedForReconcile] =
-      await Promise.all([
-        PaymentRequest.find(query)
-          .populate("user", "name email image isPremium roles")
-          .sort({ createdAt: -1 })
-          .limit(statusFilter === "needs_reconciliation" ? 500 : 200)
-          .lean(),
-        PaymentRequest.countDocuments({ status: "pending" }),
-        PaymentRequest.countDocuments({ status: "approved" }),
-        PaymentRequest.countDocuments({ status: "rejected" }),
-        PaymentRequest.find({ status: "approved" })
-          .select("status fulfillmentStatus fulfillmentLockedAt user")
-          .populate("user", "isPremium roles")
-          .limit(500)
-          .lean(),
-      ]);
+    const [
+      requests,
+      pendingCount,
+      approvedCount,
+      rejectedCount,
+      reconciliationAgg,
+    ] = await Promise.all([
+      statusFilter === "needs_reconciliation"
+        ? Promise.resolve([])
+        : PaymentRequest.find(query)
+            .populate("user", "name email image isPremium roles")
+            .sort({ createdAt: -1 })
+            .skip((page - 1) * limit)
+            .limit(limit)
+            .lean(),
+      PaymentRequest.countDocuments({ status: "pending" }),
+      PaymentRequest.countDocuments({ status: "approved" }),
+      PaymentRequest.countDocuments({ status: "rejected" }),
+      PaymentRequest.aggregate([
+        ...reconciliationPipelineStages,
+        {
+          $facet: {
+            total: [{ $count: "count" }],
+            rows:
+              statusFilter === "needs_reconciliation"
+                ? [
+                    { $sort: { createdAt: -1 } },
+                    { $skip: (page - 1) * limit },
+                    { $limit: limit },
+                    {
+                      $project: {
+                        _reconcileUser: 0,
+                        _reconcileUserDoc: 0,
+                      },
+                    },
+                  ]
+                : [{ $limit: 0 }],
+          },
+        },
+      ]),
+    ]);
 
-    const reconciliationCount = approvedForReconcile.reduce((acc, item) => {
-      const userObj = item.user as unknown as {
-        _id?: { toString(): string };
-        isPremium?: boolean;
-        roles?: string[];
-      } | null;
-      const userHasPro = Boolean(
-        userObj &&
-          hasActiveProAccess({
-            isPremium: userObj.isPremium,
-            roles: userObj.roles,
-          }),
-      );
-      return doesPaymentNeedReconciliation({
-        status: item.status,
-        fulfillmentStatus: item.fulfillmentStatus,
-        fulfillmentLockedAt: item.fulfillmentLockedAt,
-        userExists: Boolean(userObj?._id),
-        userHasPro,
-      })
-        ? acc + 1
-        : acc;
-    }, 0);
+    const reconciliationCount =
+      reconciliationAgg?.[0]?.total?.[0]?.count ?? 0;
 
-    const allSerialized = requests.map((item) => {
+    const sourceDocs =
+      statusFilter === "needs_reconciliation"
+        ? await PaymentRequest.populate(
+            reconciliationAgg?.[0]?.rows || [],
+            { path: "user", select: "name email image isPremium roles" },
+          )
+        : requests;
+
+    const serialized = sourceDocs.map((item: Record<string, unknown>) => {
       const userObj = item.user as unknown as {
         _id?: { toString(): string };
         name?: string;
@@ -96,9 +171,9 @@ export async function GET(req: Request) {
           }),
       );
       const needsReconciliation = doesPaymentNeedReconciliation({
-        status: item.status,
-        fulfillmentStatus: item.fulfillmentStatus,
-        fulfillmentLockedAt: item.fulfillmentLockedAt,
+        status: item.status as string | undefined,
+        fulfillmentStatus: item.fulfillmentStatus as string | undefined,
+        fulfillmentLockedAt: item.fulfillmentLockedAt as Date | string | null | undefined,
         userExists,
         userHasPro,
       });
@@ -109,15 +184,15 @@ export async function GET(req: Request) {
         amountLabel: item.amountLabel,
         utrNumber: item.utrNumber,
         referenceCode:
-          item.referenceCode ||
+          (item.referenceCode as string | undefined) ||
           (userObj?._id
             ? getPaymentReferenceCode(userObj._id.toString())
             : ""),
         screenshotUrl: getPaymentScreenshotApiUrl(item),
-        note: item.note || "",
+        note: (item.note as string | undefined) || "",
         status: item.status,
         fulfillmentStatus:
-          item.fulfillmentStatus ||
+          (item.fulfillmentStatus as string | undefined) ||
           (item.status === "approved"
             ? userHasPro
               ? "fulfilled"
@@ -129,16 +204,20 @@ export async function GET(req: Request) {
           typeof item.fulfillmentAttempts === "number"
             ? item.fulfillmentAttempts
             : 0,
-        fulfillmentLastError: item.fulfillmentLastError || "",
+        fulfillmentLastError: (item.fulfillmentLastError as string | undefined) || "",
         fulfilledAt: item.fulfilledAt
-          ? new Date(item.fulfilledAt).toISOString()
+          ? new Date(item.fulfilledAt as Date | string).toISOString()
           : null,
         notificationSent: Boolean(item.notificationSentAt),
         needsReconciliation,
-        adminNote: item.adminNote || "",
-        reviewedBy: item.reviewedBy || "",
-        reviewedAt: item.reviewedAt ? new Date(item.reviewedAt).toISOString() : null,
-        createdAt: item.createdAt ? new Date(item.createdAt).toISOString() : null,
+        adminNote: (item.adminNote as string | undefined) || "",
+        reviewedBy: (item.reviewedBy as string | undefined) || "",
+        reviewedAt: item.reviewedAt
+          ? new Date(item.reviewedAt as Date | string).toISOString()
+          : null,
+        createdAt: item.createdAt
+          ? new Date(item.createdAt as Date | string).toISOString()
+          : null,
         user: userObj
           ? {
               _id: userObj._id ? userObj._id.toString() : "",
@@ -151,11 +230,6 @@ export async function GET(req: Request) {
       };
     });
 
-    const serialized =
-      statusFilter === "needs_reconciliation"
-        ? allSerialized.filter((item) => item.needsReconciliation)
-        : allSerialized;
-
     return NextResponse.json({
       requests: serialized,
       counts: {
@@ -164,6 +238,7 @@ export async function GET(req: Request) {
         rejected: rejectedCount,
         needsReconciliation: reconciliationCount,
       },
+      pagination: { page, limit },
     });
   } catch (error) {
     console.error("Failed to fetch admin payment requests:", error);

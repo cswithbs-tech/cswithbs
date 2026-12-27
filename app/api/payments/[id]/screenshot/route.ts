@@ -101,12 +101,21 @@ export async function GET(
       });
     }
 
-    // Legacy fallback for pre-migration public `upload` screenshots (auth-gated)
+    // Refuse redirecting to legacy public `upload` URLs unless explicitly opted in during migration
     if (isSafeLegacyCloudinaryUrl(paymentReq.screenshotUrl)) {
-      return NextResponse.redirect(paymentReq.screenshotUrl, {
-        status: 302,
-        headers: PRIVATE_RESPONSE_HEADERS,
-      });
+      if (process.env.ALLOW_LEGACY_PUBLIC_SCREENSHOTS === "true") {
+        return NextResponse.redirect(paymentReq.screenshotUrl, {
+          status: 302,
+          headers: PRIVATE_RESPONSE_HEADERS,
+        });
+      }
+      return NextResponse.json(
+        {
+          error:
+            "Legacy public screenshot must be migrated to authenticated Cloudinary storage or deleted.",
+        },
+        { status: 410, headers: PRIVATE_RESPONSE_HEADERS },
+      );
     }
 
     return NextResponse.json(

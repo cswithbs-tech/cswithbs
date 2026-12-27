@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+
 export const PROCESSING_LEASE_MS = 2 * 60 * 1000;
 
 export type ManualFulfillmentStatus =
@@ -17,8 +19,11 @@ export interface ManualPaymentRecord {
   fulfillmentAttempts?: number;
   fulfillmentLastError?: string;
   fulfillmentLockedAt?: Date | string | null;
+  fulfillmentLockToken?: string;
   fulfilledAt?: Date | string | null;
   notificationSentAt?: Date | string | null;
+  notificationLockedAt?: Date | string | null;
+  notificationLockToken?: string;
   adminNote?: string;
   reviewedBy?: string;
   reviewedAt?: Date | null;
@@ -38,17 +43,20 @@ export interface ManualPaymentStore {
     allowRetryApproved: boolean;
     staleBefore: Date;
     now: Date;
+    lockToken: string;
     reviewer: string;
     adminNote: string;
   }): Promise<ManualPaymentRecord | null>;
   markFulfilled(params: {
     id: string;
+    lockToken: string;
     now: Date;
-  }): Promise<void>;
+  }): Promise<boolean>;
   markFulfillmentFailed(params: {
     id: string;
+    lockToken: string;
     errorCode: string;
-  }): Promise<void>;
+  }): Promise<boolean>;
   claimForRejection(params: {
     id: string;
     now: Date;
@@ -56,8 +64,21 @@ export interface ManualPaymentStore {
     adminNote: string;
   }): Promise<ManualPaymentRecord | null>;
   grantUserPro(userId: string): Promise<ManualPaymentUserRecord | null>;
-  claimNotificationSend(id: string, now: Date): Promise<boolean>;
-  releaseNotificationClaim(id: string, claimedAt: Date): Promise<void>;
+  claimNotificationSend(params: {
+    id: string;
+    now: Date;
+    staleBefore: Date;
+    lockToken: string;
+  }): Promise<boolean>;
+  markNotificationSent(params: {
+    id: string;
+    lockToken: string;
+    now: Date;
+  }): Promise<void>;
+  releaseNotificationClaim(params: {
+    id: string;
+    lockToken: string;
+  }): Promise<void>;
   createNotification(params: {
     recipient: string;
     title: string;
@@ -138,15 +159,23 @@ async function deliverNotificationOnce(
   payload: { recipient: string; title: string; message: string; link: string },
   now: Date,
 ): Promise<boolean> {
-  const claimed = await store.claimNotificationSend(paymentId, now);
+  const lockToken = crypto.randomUUID();
+  const staleBefore = new Date(now.getTime() - PROCESSING_LEASE_MS);
+  const claimed = await store.claimNotificationSend({
+    id: paymentId,
+    now,
+    staleBefore,
+    lockToken,
+  });
   if (!claimed) return false;
 
   try {
     await store.createNotification(payload);
+    await store.markNotificationSent({ id: paymentId, lockToken, now });
     return true;
   } catch (notifError) {
     console.error("Failed to create payment notification:", paymentId, notifError);
-    await store.releaseNotificationClaim(paymentId, now);
+    await store.releaseNotificationClaim({ id: paymentId, lockToken });
     return false;
   }
 }
@@ -243,6 +272,7 @@ export async function approveOrRetryManualUpiPayment(params: {
     if (existing.status === "approved") {
       await params.store.markFulfillmentFailed({
         id: existing._id,
+        lockToken: existing.fulfillmentLockToken || "",
         errorCode: "user_not_found",
       });
     }
@@ -254,12 +284,14 @@ export async function approveOrRetryManualUpiPayment(params: {
     };
   }
 
-  // Atomic state transition into approved + processing (prevents double-approval & avoids E11000 pending-revert trap)
+  // Atomic state transition into approved + processing with a unique fencing lock token
+  const lockToken = crypto.randomUUID();
   const claimed = await params.store.claimForApproval({
     id: params.id,
     allowRetryApproved: params.isRetry,
     staleBefore,
     now,
+    lockToken,
     reviewer: params.reviewer,
     adminNote: params.adminNote || existing.adminNote || "",
   });
@@ -308,6 +340,7 @@ export async function approveOrRetryManualUpiPayment(params: {
     console.error("Failed to grant PRO to user:", claimed.user, userError);
     await params.store.markFulfillmentFailed({
       id: claimed._id,
+      lockToken,
       errorCode: "user_update_failed",
     });
     return {
@@ -322,6 +355,7 @@ export async function approveOrRetryManualUpiPayment(params: {
   if (!updatedUser) {
     await params.store.markFulfillmentFailed({
       id: claimed._id,
+      lockToken,
       errorCode: "user_not_found",
     });
     return {
@@ -336,6 +370,7 @@ export async function approveOrRetryManualUpiPayment(params: {
   if (!isUserEntitled(updatedUser)) {
     await params.store.markFulfillmentFailed({
       id: claimed._id,
+      lockToken,
       errorCode: "entitlement_not_persisted",
     });
     return {
@@ -347,7 +382,19 @@ export async function approveOrRetryManualUpiPayment(params: {
     };
   }
 
-  await params.store.markFulfilled({ id: claimed._id, now });
+  const finalized = await params.store.markFulfilled({
+    id: claimed._id,
+    lockToken,
+    now,
+  });
+  if (!finalized) {
+    return {
+      ok: false,
+      httpStatus: 409,
+      code: "processing_in_progress",
+      error: "Fulfillment lock was superseded by a newer retry. Refresh to check latest status.",
+    };
+  }
 
   const notificationSent = await deliverNotificationOnce(
     params.store,

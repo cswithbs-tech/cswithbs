@@ -14,6 +14,7 @@ import {
 } from "@/lib/security";
 import { checkSharedRateLimit } from "@/lib/rate-limit";
 import { getPaymentScreenshotApiUrl } from "@/lib/payment-screenshot";
+import { validateDecodedImage } from "@/lib/upload-validation";
 import {
   getPaymentReferenceCode,
   hasActiveProAccess,
@@ -289,6 +290,14 @@ export async function POST(req: Request) {
       if (!isValidUploadMagicBytes(buffer, pendingFile.type)) {
         return NextResponse.json(
           { error: "Invalid image file content. Please upload a valid screenshot." },
+          { status: 400 },
+        );
+      }
+
+      const decoded = await validateDecodedImage(buffer, pendingFile.type);
+      if (!decoded.ok) {
+        return NextResponse.json(
+          { error: decoded.reason },
           { status: 400 },
         );
       }
