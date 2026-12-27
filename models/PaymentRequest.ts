@@ -7,8 +7,22 @@ export interface IPaymentRequest extends Document {
   utrNumber: string;
   referenceCode?: string;
   screenshotUrl?: string;
+  screenshotPublicId?: string;
+  screenshotFormat?: string;
+  screenshotDeliveryType?: "upload" | "authenticated" | "private";
   note?: string;
   status: "pending" | "approved" | "rejected";
+  fulfillmentStatus?:
+    | "pending"
+    | "processing"
+    | "fulfilled"
+    | "failed"
+    | "not_required";
+  fulfillmentAttempts?: number;
+  fulfillmentLastError?: string;
+  fulfillmentLockedAt?: Date | null;
+  fulfilledAt?: Date | null;
+  notificationSentAt?: Date | null;
   adminNote?: string;
   reviewedBy?: string;
   reviewedAt?: Date | null;
@@ -52,6 +66,22 @@ const PaymentRequestSchema = new Schema<IPaymentRequest>(
       default: "",
       trim: true,
     },
+    screenshotPublicId: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    screenshotFormat: {
+      type: String,
+      default: "",
+      trim: true,
+      lowercase: true,
+    },
+    screenshotDeliveryType: {
+      type: String,
+      enum: ["upload", "authenticated", "private"],
+      default: "authenticated",
+    },
     note: {
       type: String,
       default: "",
@@ -63,6 +93,34 @@ const PaymentRequestSchema = new Schema<IPaymentRequest>(
       enum: ["pending", "approved", "rejected"],
       default: "pending",
       index: true,
+    },
+    fulfillmentStatus: {
+      type: String,
+      enum: ["pending", "processing", "fulfilled", "failed", "not_required"],
+      default: "pending",
+      index: true,
+    },
+    fulfillmentAttempts: {
+      type: Number,
+      default: 0,
+    },
+    fulfillmentLastError: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 200,
+    },
+    fulfillmentLockedAt: {
+      type: Date,
+      default: null,
+    },
+    fulfilledAt: {
+      type: Date,
+      default: null,
+    },
+    notificationSentAt: {
+      type: Date,
+      default: null,
     },
     adminNote: {
       type: String,

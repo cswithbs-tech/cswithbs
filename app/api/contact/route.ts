@@ -3,12 +3,13 @@ import dbConnect from "@/lib/db";
 import Contact from "@/models/Contact";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
-import { checkRateLimit, getClientIp } from "@/lib/security";
+import { getClientIp } from "@/lib/security";
+import { checkSharedRateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
   try {
     const ip = getClientIp(req);
-    const rl = checkRateLimit(`contact:${ip}`, 5, 15 * 60 * 1000);
+    const rl = await checkSharedRateLimit(`contact:${ip}`, 5, 15 * 60 * 1000);
     if (!rl.allowed) {
       return NextResponse.json(
         { error: "Too many messages sent. Please try again later." },
@@ -46,18 +47,23 @@ export async function POST(req: Request) {
       message,
     });
 
-    // Send email notification to admin & acknowledgment to user (asynchronous)
+    // Await email dispatch within try/catch so serverless execution cannot drop the promise
     try {
       const { sendContactFormEmails } = await import("@/lib/email");
-      sendContactFormEmails({
+      const results = await sendContactFormEmails({
         firstName,
         lastName,
         email,
         subject,
         message,
-      }).catch((mailErr) => console.error("Contact Email Dispatch Error:", mailErr));
-    } catch (importErr) {
-      console.error("Email service not available:", importErr);
+      });
+      for (const result of results) {
+        if (result.status === "rejected") {
+          console.error("Contact Email Dispatch Error:", result.reason);
+        }
+      }
+    } catch (mailErr) {
+      console.error("Contact email service error:", mailErr);
     }
 
     return NextResponse.json({ message: "Message sent successfully", contact: newContact }, { status: 201 });

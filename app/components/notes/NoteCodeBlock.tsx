@@ -43,6 +43,14 @@ const HIGHLIGHT_STYLES = `
   .hljs-link { text-decoration: underline; }
 `;
 
+const escapeHtml = (input: string): string =>
+  input
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
 interface CodeBlockProps {
   language?: string;
   code: string;
@@ -65,7 +73,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({
       }
       return hljs.highlightAuto(code).value;
     } catch (e) {
-      return code; // Fallback to plain text
+      return escapeHtml(code); // Fallback to escaped plain text
     }
   })();
 

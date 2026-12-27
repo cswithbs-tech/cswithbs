@@ -5,6 +5,9 @@ import Poster from '@/models/Poster';
 export const revalidate = 300; // Cache for 5 minutes
 
 export async function GET() {
+  if (process.env.SKIP_DB_STATIC_PARAMS === 'true') {
+    return NextResponse.json(null, { status: 200 });
+  }
   try {
     await dbConnect();
     

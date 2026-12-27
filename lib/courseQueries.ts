@@ -30,11 +30,15 @@ export async function getPublishedSubjectsWithCounts(): Promise<{
   totalChapters: number;
   totalNotes: number;
 }> {
+  if (process.env.SKIP_DB_STATIC_PARAMS === "true") {
+    return { subjects: [], totalChapters: 0, totalNotes: 0 };
+  }
+
   await dbConnect();
   const now = new Date();
 
   const [subjects, chapterCounts, noteCounts] = await Promise.all([
-    Subject.find({ status: { $ne: "draft" } }).sort({ createdAt: -1 }).lean(),
+    Subject.find({ status: "published" }).sort({ createdAt: -1 }).lean(),
     Chapter.aggregate([
       { $group: { _id: "$subject", count: { $sum: 1 } } },
     ]),

@@ -6,6 +6,15 @@ import dbConnect from "@/lib/db";
 import PaymentRequest from "@/models/PaymentRequest";
 import User from "@/models/User";
 import Notification from "@/models/Notification";
+import { isAdmin, isSuperAdmin } from "@/lib/authz";
+import {
+  approveOrRetryManualUpiPayment,
+  rejectManualUpiPayment,
+  retryManualUpiNotification,
+  type ManualPaymentRecord,
+  type ManualPaymentStore,
+  type ManualPaymentUserRecord,
+} from "@/lib/manual-payment-fulfillment";
 
 export const dynamic = "force-dynamic";
 
@@ -18,18 +27,187 @@ interface AdminSession {
   };
 }
 
-function isSuperAdminSession(session: AdminSession | null): boolean {
-  const roles = session?.user?.roles;
-  if (!Array.isArray(roles)) return false;
-  return roles.some((r) => String(r).toUpperCase() === "SUPER_ADMIN");
+function toPaymentRecord(doc: Record<string, unknown> | null): ManualPaymentRecord | null {
+  if (!doc) return null;
+  return {
+    _id: String(doc._id),
+    user: String(doc.user),
+    method: String(doc.method || ""),
+    status: doc.status as ManualPaymentRecord["status"],
+    utrNumber: String(doc.utrNumber || ""),
+    fulfillmentStatus: (doc.fulfillmentStatus as ManualPaymentRecord["fulfillmentStatus"]) ?? null,
+    fulfillmentAttempts: typeof doc.fulfillmentAttempts === "number" ? doc.fulfillmentAttempts : 0,
+    fulfillmentLastError: typeof doc.fulfillmentLastError === "string" ? doc.fulfillmentLastError : "",
+    fulfillmentLockedAt: (doc.fulfillmentLockedAt as Date | string | null | undefined) ?? null,
+    fulfilledAt: (doc.fulfilledAt as Date | string | null | undefined) ?? null,
+    notificationSentAt: (doc.notificationSentAt as Date | string | null | undefined) ?? null,
+    adminNote: typeof doc.adminNote === "string" ? doc.adminNote : "",
+    reviewedBy: typeof doc.reviewedBy === "string" ? doc.reviewedBy : "",
+    reviewedAt: doc.reviewedAt ? new Date(doc.reviewedAt as Date | string) : null,
+  };
 }
 
-function isAdminSession(session: AdminSession | null): boolean {
-  const roles = session?.user?.roles;
-  if (!Array.isArray(roles)) return false;
-  return roles.some((r) =>
-    ["ADMIN", "SUPER_ADMIN", "admin", "super_admin"].includes(r),
-  );
+function toUserRecord(doc: Record<string, unknown> | null): ManualPaymentUserRecord | null {
+  if (!doc) return null;
+  return {
+    _id: String(doc._id),
+    isPremium: Boolean(doc.isPremium),
+    roles: Array.isArray(doc.roles) ? doc.roles.map((r) => String(r)) : [],
+  };
+}
+
+function createMongooseStore(): ManualPaymentStore {
+  return {
+    async findPaymentById(id) {
+      const doc = await PaymentRequest.findById(id)
+        .select(
+          "user method status utrNumber fulfillmentStatus fulfillmentAttempts fulfillmentLastError fulfillmentLockedAt fulfilledAt notificationSentAt adminNote reviewedBy reviewedAt",
+        )
+        .lean();
+      return toPaymentRecord(doc as Record<string, unknown> | null);
+    },
+    async findUserById(userId) {
+      if (!mongoose.Types.ObjectId.isValid(userId)) return null;
+      const doc = await User.findById(userId)
+        .select("_id isPremium roles")
+        .lean();
+      return toUserRecord(doc as Record<string, unknown> | null);
+    },
+    async claimForApproval({
+      id,
+      allowRetryApproved,
+      staleBefore,
+      now,
+      reviewer,
+      adminNote,
+    }) {
+      const filter = allowRetryApproved
+        ? {
+            _id: id,
+            method: "upi_request",
+            status: "approved",
+            $or: [
+              { fulfillmentStatus: { $in: ["failed", "pending", null] } },
+              { fulfillmentStatus: { $exists: false } },
+              {
+                fulfillmentStatus: "processing",
+                fulfillmentLockedAt: { $lt: staleBefore },
+              },
+              {
+                fulfillmentStatus: "processing",
+                fulfillmentLockedAt: null,
+              },
+              { fulfillmentStatus: "fulfilled" },
+            ],
+          }
+        : {
+            _id: id,
+            status: "pending",
+            method: "upi_request",
+          };
+
+      const doc = await PaymentRequest.findOneAndUpdate(
+        filter,
+        {
+          $set: {
+            status: "approved",
+            fulfillmentStatus: "processing",
+            fulfillmentLockedAt: now,
+            fulfillmentLastError: "",
+            adminNote,
+            reviewedBy: reviewer,
+            reviewedAt: now,
+          },
+          $inc: { fulfillmentAttempts: 1 },
+        },
+        { new: true },
+      ).lean();
+
+      return toPaymentRecord(doc as Record<string, unknown> | null);
+    },
+    async markFulfilled({ id, now }) {
+      await PaymentRequest.findOneAndUpdate(
+        { _id: id, status: "approved", method: "upi_request" },
+        {
+          $set: {
+            fulfillmentStatus: "fulfilled",
+            fulfillmentLockedAt: null,
+            fulfilledAt: now,
+            fulfillmentLastError: "",
+          },
+        },
+      );
+    },
+    async markFulfillmentFailed({ id, errorCode }) {
+      await PaymentRequest.findOneAndUpdate(
+        { _id: id, status: "approved", method: "upi_request" },
+        {
+          $set: {
+            fulfillmentStatus: "failed",
+            fulfillmentLockedAt: null,
+            fulfillmentLastError: errorCode,
+          },
+        },
+      );
+    },
+    async claimForRejection({ id, now, reviewer, adminNote }) {
+      const doc = await PaymentRequest.findOneAndUpdate(
+        { _id: id, status: "pending", method: "upi_request" },
+        {
+          $set: {
+            status: "rejected",
+            fulfillmentStatus: "not_required",
+            fulfillmentLockedAt: null,
+            fulfillmentLastError: "",
+            adminNote,
+            reviewedBy: reviewer,
+            reviewedAt: now,
+          },
+        },
+        { new: true },
+      ).lean();
+      return toPaymentRecord(doc as Record<string, unknown> | null);
+    },
+    async grantUserPro(userId) {
+      if (!mongoose.Types.ObjectId.isValid(userId)) return null;
+      const doc = await User.findByIdAndUpdate(
+        userId,
+        {
+          $set: { isPremium: true, premiumExpiryDate: null },
+          $addToSet: { roles: "PREMIUM" },
+        },
+        { new: true },
+      )
+        .select("_id isPremium roles")
+        .lean();
+      return toUserRecord(doc as Record<string, unknown> | null);
+    },
+    async claimNotificationSend(id, now) {
+      const doc = await PaymentRequest.findOneAndUpdate(
+        { _id: id, notificationSentAt: null },
+        { $set: { notificationSentAt: now } },
+        { new: true },
+      )
+        .select("_id")
+        .lean();
+      return Boolean(doc);
+    },
+    async releaseNotificationClaim(id, claimedAt) {
+      await PaymentRequest.findOneAndUpdate(
+        { _id: id, notificationSentAt: claimedAt },
+        { $set: { notificationSentAt: null } },
+      );
+    },
+    async createNotification({ recipient, title, message, link }) {
+      await Notification.create({
+        type: "PERSONAL",
+        recipient,
+        title,
+        message,
+        link,
+      });
+    },
+  };
 }
 
 export async function PATCH(
@@ -38,7 +216,7 @@ export async function PATCH(
 ) {
   try {
     const session = (await getServerSession(authOptions)) as AdminSession | null;
-    if (!session || !isAdminSession(session)) {
+    if (!session || !isAdmin(session.user)) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
@@ -66,114 +244,65 @@ export async function PATCH(
         ? body.adminNote.trim().slice(0, 300)
         : "";
 
-    if (action !== "approve" && action !== "reject") {
+    if (
+      action !== "approve" &&
+      action !== "reject" &&
+      action !== "retry_fulfillment" &&
+      action !== "retry_notification"
+    ) {
       return NextResponse.json(
-        { error: "Invalid action. Expected 'approve' or 'reject'." },
+        {
+          error:
+            "Invalid action. Expected 'approve', 'reject', 'retry_fulfillment', or 'retry_notification'.",
+        },
         { status: 400 },
       );
     }
 
     await dbConnect();
 
-    const preCheck = await PaymentRequest.findById(id)
-      .select("user status method")
-      .lean();
-    if (!preCheck) {
-      return NextResponse.json(
-        { error: "Payment request not found" },
-        { status: 404 },
-      );
-    }
-
-    if (
-      !isSuperAdminSession(session) &&
-      session.user?.id &&
-      String(preCheck.user) === String(session.user.id)
-    ) {
-      return NextResponse.json(
-        { error: "Admins cannot approve or reject their own payment request." },
-        { status: 403 },
-      );
-    }
-
+    const store = createMongooseStore();
     const reviewer = session.user?.email || session.user?.name || "Admin";
-    const nextStatus = action === "approve" ? "approved" : "rejected";
+    const actorId = session.user?.id ?? null;
+    const actorIsSuperAdmin = isSuperAdmin(session.user);
 
-    // Atomic state transition: only pending manual requests can be approved/rejected
-    const paymentReq = await PaymentRequest.findOneAndUpdate(
-      { _id: id, status: "pending" },
-      {
-        $set: {
-          status: nextStatus,
-          adminNote,
-          reviewedBy: reviewer,
-          reviewedAt: new Date(),
-        },
-      },
-      { new: true },
-    );
+    const outcome =
+      action === "approve" || action === "retry_fulfillment"
+        ? await approveOrRetryManualUpiPayment({
+            store,
+            id,
+            actorId,
+            actorIsSuperAdmin,
+            reviewer,
+            adminNote,
+            isRetry: action === "retry_fulfillment",
+          })
+        : action === "reject"
+          ? await rejectManualUpiPayment({
+              store,
+              id,
+              actorId,
+              actorIsSuperAdmin,
+              reviewer,
+              adminNote,
+            })
+          : await retryManualUpiNotification({ store, id });
 
-    if (!paymentReq) {
-      const existing = await PaymentRequest.findById(id)
-        .select("status method")
-        .lean();
-      if (!existing) {
-        return NextResponse.json(
-          { error: "Payment request not found" },
-          { status: 404 },
-        );
-      }
-      if (existing.method === "razorpay_checkout") {
-        return NextResponse.json(
-          {
-            error:
-              "Auto-verified Razorpay payments cannot be manually modified here. Manage refunds in your Razorpay dashboard.",
-          },
-          { status: 409 },
-        );
-      }
+    if (!outcome.ok) {
       return NextResponse.json(
-        {
-          error: `This payment request was already ${existing.status} and cannot be changed.`,
-        },
-        { status: 409 },
+        { error: outcome.error, code: outcome.code },
+        { status: outcome.httpStatus },
       );
-    }
-
-    const targetUser = await User.findById(paymentReq.user).select("_id").lean();
-
-    if (targetUser) {
-      if (action === "approve") {
-        await User.findByIdAndUpdate(paymentReq.user, {
-          $set: { isPremium: true, premiumExpiryDate: null },
-          $addToSet: { roles: "PREMIUM" },
-        });
-
-        await Notification.create({
-          type: "PERSONAL",
-          recipient: paymentReq.user,
-          title: "Welcome to CSwithBS Lifetime PRO!",
-          message: `Your payment (UTR: ${paymentReq.utrNumber}) has been verified. Your permanent PRO access is now active across all premium resources.`,
-          link: "/courses",
-        });
-      } else {
-        await Notification.create({
-          type: "PERSONAL",
-          recipient: paymentReq.user,
-          title: "Payment Verification Update",
-          message: adminNote
-            ? `We could not verify your payment (UTR: ${paymentReq.utrNumber}): ${adminNote}. Please resubmit from the pricing page.`
-            : `We could not verify your payment (UTR: ${paymentReq.utrNumber}). Please double-check the UTR and resubmit from the pricing page.`,
-          link: "/pricing",
-        });
-      }
     }
 
     return NextResponse.json({
       success: true,
-      status: paymentReq.status,
-      reviewedBy: paymentReq.reviewedBy,
-      reviewedAt: paymentReq.reviewedAt?.toISOString() || null,
+      status: outcome.status,
+      fulfillmentStatus: outcome.fulfillmentStatus,
+      notificationSent: outcome.notificationSent,
+      reviewedBy: outcome.reviewedBy,
+      reviewedAt: outcome.reviewedAt,
+      fulfilledAt: outcome.fulfilledAt,
     });
   } catch (error) {
     console.error("Failed to review payment request:", error);

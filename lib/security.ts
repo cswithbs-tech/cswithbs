@@ -61,23 +61,64 @@ export function pickAllowedFields<T extends Record<string, unknown>>(
   return result as Partial<T>;
 }
 
+const IPV4_REGEX = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+const IPV6_REGEX = /^[0-9a-fA-F:]{2,45}$/;
+
+function sanitizeIpCandidate(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 45) return null;
+  if (IPV4_REGEX.test(trimmed)) {
+    const valid = trimmed.split(".").every((octet) => Number(octet) <= 255);
+    return valid ? trimmed : null;
+  }
+  if (trimmed.includes(":") && IPV6_REGEX.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  return null;
+}
+
 /**
- * Extracts the client IP address from platform-verified headers.
- * Only honors `cf-connecting-ip` when `TRUST_CF_HEADERS=true` so attackers
- * on non-Cloudflare hosting cannot spoof it to bypass rate limits.
+ * Extracts a validated client IP address from trusted platform headers.
+ * - `cf-connecting-ip` is honored ONLY when `TRUST_CF_HEADERS=true`.
+ * - On Vercel (`VERCEL=1`), trusts Vercel edge-managed `x-vercel-forwarded-for` / `x-real-ip`,
+ *   falling back to the right-most valid entry of `x-forwarded-for` (never a client-spoofed left-most entry).
+ * - On other hosts, proxy headers are honored only when `TRUST_PROXY_HEADERS=true` (or non-production dev).
  */
 export function getClientIp(request: Request): string {
   if (process.env.TRUST_CF_HEADERS === "true") {
-    const cfIp = request.headers.get("cf-connecting-ip");
-    if (cfIp) return cfIp.trim();
+    const cfIp = sanitizeIpCandidate(request.headers.get("cf-connecting-ip"));
+    if (cfIp) return cfIp;
   }
-  const realIp = request.headers.get("x-real-ip");
-  if (realIp) return realIp.trim();
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  if (forwardedFor) {
-    const parts = forwardedFor.split(",").map((s) => s.trim()).filter(Boolean);
-    if (parts.length > 0) return parts[0];
+
+  const isVercel = process.env.VERCEL === "1";
+  const trustProxy =
+    isVercel ||
+    process.env.TRUST_PROXY_HEADERS === "true" ||
+    process.env.NODE_ENV !== "production";
+
+  if (trustProxy) {
+    if (isVercel) {
+      const vercelFwd = request.headers.get("x-vercel-forwarded-for");
+      if (vercelFwd) {
+        const ip = sanitizeIpCandidate(vercelFwd.split(",")[0]);
+        if (ip) return ip;
+      }
+    }
+
+    const realIp = sanitizeIpCandidate(request.headers.get("x-real-ip"));
+    if (realIp) return realIp;
+
+    const forwardedFor = request.headers.get("x-forwarded-for");
+    if (forwardedFor) {
+      const parts = forwardedFor.split(",");
+      for (let i = parts.length - 1; i >= 0; i -= 1) {
+        const ip = sanitizeIpCandidate(parts[i]);
+        if (ip) return ip;
+      }
+    }
   }
+
   return "127.0.0.1";
 }
 
@@ -124,6 +165,50 @@ export function checkRateLimit(
     remaining: Math.max(0, maxRequests - existing.count),
     retryAfterSeconds: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)),
   };
+}
+
+/**
+ * Thrown by `readBodyWithinLimit` when a request stream exceeds the byte cap.
+ */
+export class PayloadTooLargeError extends Error {
+  constructor(message = "Payload too large") {
+    super(message);
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+/**
+ * Reads a Request body stream up to `maxBytes` even when `Content-Length` is missing.
+ * Cancels the stream immediately if the limit is exceeded so memory stays bounded.
+ */
+export async function readBodyWithinLimit(
+  req: Request,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  if (!req.body) {
+    return new Uint8Array(0);
+  }
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new PayloadTooLargeError();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return Buffer.concat(chunks, total);
 }
 
 /**

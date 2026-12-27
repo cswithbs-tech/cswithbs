@@ -4,7 +4,8 @@ import User from "@/models/User";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import bcrypt from "bcryptjs";
-import { checkRateLimit } from "@/lib/security";
+import { getClientIp } from "@/lib/security";
+import { checkSharedRateLimit } from "@/lib/rate-limit";
 
 export async function PATCH(req: Request) {
   try {
@@ -14,11 +15,16 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const rl = checkRateLimit(`password-change:${userId}`, 5, 15 * 60 * 1000);
-    if (!rl.allowed) {
+    const ip = getClientIp(req);
+    const [acctRl, ipRl] = await Promise.all([
+      checkSharedRateLimit(`password-change:${userId}`, 5, 15 * 60 * 1000),
+      checkSharedRateLimit(`password-change-ip:${ip}`, 15, 15 * 60 * 1000),
+    ]);
+    if (!acctRl.allowed || !ipRl.allowed) {
+      const retryAfter = Math.max(acctRl.retryAfterSeconds, ipRl.retryAfterSeconds);
       return NextResponse.json(
         { error: "Too many password attempts. Please try again later." },
-        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } },
       );
     }
 

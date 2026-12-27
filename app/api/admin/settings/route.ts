@@ -5,6 +5,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { revalidatePath, revalidateTag } from "next/cache";
 import { parseProPriceToPaise } from "@/lib/pro-settings";
+import { isSafeUrl } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,165 @@ const BOOLEAN_PAYMENT_KEYS = new Set([
   "pro_whatsapp_enabled",
   "pro_razorpay_enabled",
 ]);
+
+const ALLOWED_NON_PAYMENT_KEYS = new Set([
+  "maintenance_mode",
+  "announcement_active",
+  "announcement_message",
+  "comments_enabled",
+  "auto_close_days",
+  "registration_enabled",
+  "public_indexing",
+  "ga_measurement_id",
+  "site_title",
+  "site_tagline",
+  "social_facebook",
+  "social_twitter",
+  "social_linkedin",
+  "social_instagram",
+  "admin_email",
+  "posts_per_page",
+  "home_quote_text",
+  "home_quote_author",
+  "home_quote_link",
+  "general_notification_active",
+  "general_notification",
+  "general_notification_type",
+  "general_notification_id",
+]);
+
+const SUPER_ADMIN_ONLY_KEYS = new Set([
+  "maintenance_mode",
+  "registration_enabled",
+  "public_indexing",
+]);
+
+const BOOLEAN_SETTING_KEYS = new Set([
+  "maintenance_mode",
+  "announcement_active",
+  "comments_enabled",
+  "registration_enabled",
+  "public_indexing",
+  "general_notification_active",
+]);
+
+const SOCIAL_SETTING_KEYS = new Set([
+  "social_facebook",
+  "social_twitter",
+  "social_linkedin",
+  "social_instagram",
+]);
+
+const SOCIAL_HIDE_TOKENS = new Set(["disabled", "off", "hidden", "none"]);
+
+const NOTIFICATION_TYPES = new Set(["info", "warning", "success", "error"]);
+
+const STRING_MAX_LENGTHS: Record<string, number> = {
+  site_title: 100,
+  site_tagline: 300,
+  announcement_message: 500,
+  home_quote_text: 600,
+  home_quote_author: 120,
+  general_notification: 500,
+  general_notification_id: 40,
+};
+
+const BASIC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const GA_ID_REGEX = /^G-[A-Z0-9]{4,20}$/i;
+
+function isHttpOrHttpsUrl(value: string): boolean {
+  if (!isSafeUrl(value)) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function validateNonPaymentSetting(key: string, value: unknown): string | null {
+  if (BOOLEAN_SETTING_KEYS.has(key)) {
+    return typeof value === "boolean"
+      ? null
+      : `${key} must be a boolean value.`;
+  }
+
+  if (key === "auto_close_days" || key === "posts_per_page") {
+    if (typeof value !== "string" && typeof value !== "number") {
+      return `${key} must be an integer.`;
+    }
+    const str = String(value).trim();
+    if (!/^\d+$/.test(str)) {
+      return `${key} must be a non-negative integer.`;
+    }
+    const num = Number(str);
+    if (key === "auto_close_days" && (num < 0 || num > 3650)) {
+      return "auto_close_days must be between 0 and 3650.";
+    }
+    if (key === "posts_per_page" && (num < 1 || num > 100)) {
+      return "posts_per_page must be between 1 and 100.";
+    }
+    return null;
+  }
+
+  if (typeof value !== "string") {
+    return `${key} must be a string value.`;
+  }
+
+  const trimmed = value.trim();
+
+  if (key === "general_notification_type") {
+    return NOTIFICATION_TYPES.has(trimmed)
+      ? null
+      : "general_notification_type must be one of info, warning, success, or error.";
+  }
+
+  if (SOCIAL_SETTING_KEYS.has(key)) {
+    if (!trimmed || SOCIAL_HIDE_TOKENS.has(trimmed.toLowerCase())) {
+      return null;
+    }
+    if (trimmed.length > 300 || !isHttpOrHttpsUrl(trimmed)) {
+      return `${key} must be a valid http(s) URL or 'disabled'.`;
+    }
+    return null;
+  }
+
+  if (key === "home_quote_link") {
+    if (!trimmed) return null;
+    if (
+      trimmed.length > 500 ||
+      trimmed.startsWith("/\\") ||
+      /[\u0000-\u001f\u007f]/.test(trimmed) ||
+      !isSafeUrl(trimmed)
+    ) {
+      return "home_quote_link must be a valid http(s) URL or relative path.";
+    }
+    return null;
+  }
+
+  if (key === "admin_email") {
+    if (!trimmed) return null;
+    if (trimmed.length > 160 || !BASIC_EMAIL_REGEX.test(trimmed)) {
+      return "admin_email must be a valid email address.";
+    }
+    return null;
+  }
+
+  if (key === "ga_measurement_id") {
+    if (!trimmed) return null;
+    if (trimmed.length > 40 || !GA_ID_REGEX.test(trimmed)) {
+      return "ga_measurement_id must match format G-XXXXXXXXXX.";
+    }
+    return null;
+  }
+
+  const maxLen = STRING_MAX_LENGTHS[key];
+  if (maxLen !== undefined && trimmed.length > maxLen) {
+    return `${key} is too long (max ${maxLen} characters).`;
+  }
+
+  return null;
+}
 
 const UPI_ID_REGEX = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z]{2,32}$/;
 const WHATSAPP_REGEX = /^\+?[0-9]{10,15}$/;
@@ -187,8 +347,14 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
-    const body = await req.json();
-    const { key, value } = body ?? {};
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json(
+        { error: "Invalid JSON payload." },
+        { status: 400 },
+      );
+    }
+    const { key, value } = body as { key?: unknown; value?: unknown };
 
     if (!key || typeof key !== "string" || key.length > 80) {
       return NextResponse.json(
@@ -209,6 +375,23 @@ export async function PATCH(req: Request) {
       if (validationError) {
         return NextResponse.json({ error: validationError }, { status: 400 });
       }
+    } else if (ALLOWED_NON_PAYMENT_KEYS.has(key)) {
+      if (SUPER_ADMIN_ONLY_KEYS.has(key) && !isSuperAdmin(sessionUser)) {
+        return NextResponse.json(
+          { error: "Only a Super Admin can modify this setting." },
+          { status: 403 },
+        );
+      }
+
+      const validationError = validateNonPaymentSetting(key, value);
+      if (validationError) {
+        return NextResponse.json({ error: validationError }, { status: 400 });
+      }
+    } else {
+      return NextResponse.json(
+        { error: "Setting key is not allowed." },
+        { status: 400 },
+      );
     }
 
     await dbConnect();
@@ -216,10 +399,7 @@ export async function PATCH(req: Request) {
     const updatedSetting = await Setting.findOneAndUpdate(
       { key },
       {
-        value:
-          typeof value === "string" && SENSITIVE_PAYMENT_KEYS.has(key)
-            ? value.trim()
-            : value,
+        value: typeof value === "string" ? value.trim() : value,
         updatedBy: sessionUser?.email || sessionUser?.name || "Admin",
       },
       { upsert: true, new: true },

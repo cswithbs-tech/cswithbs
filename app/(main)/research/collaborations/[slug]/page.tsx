@@ -59,7 +59,7 @@ export default async function CollaborationDetailPage(props: { params: Promise<{
   if (typeof UserModel === "undefined") {}
 
   const dataRaw = await Collaboration.findOne({ slug: params.slug, status: "published" })
-    .populate("student", "name email image username")
+    .populate("student", "name image username")
     .populate("coAuthors", "name username image")
     .lean();
 

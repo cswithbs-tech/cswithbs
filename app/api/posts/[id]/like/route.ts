@@ -1,10 +1,44 @@
+import crypto from "node:crypto";
+import mongoose from "mongoose";
 import { NextResponse } from "next/server";
 import dbConnect from "@/lib/db";
 import Post from "@/models/Post";
 import User from "@/models/User";
+import GuestPostLike from "@/models/GuestPostLike";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
-import { checkRateLimit, getClientIp } from "@/lib/security";
+import { getClientIp } from "@/lib/security";
+import { checkSharedRateLimit } from "@/lib/rate-limit";
+
+const GUEST_COOKIE_NAME = "cswithbs_guest_id";
+const GUEST_TOKEN_REGEX = /^[a-f0-9]{48}$/;
+
+function parseGuestTokenFromCookie(header: string | null): string | null {
+  if (!header) return null;
+  for (const part of header.split(";")) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx === -1) continue;
+    const name = part.slice(0, eqIdx).trim();
+    if (name !== GUEST_COOKIE_NAME) continue;
+    const value = part.slice(eqIdx + 1).trim();
+    return GUEST_TOKEN_REGEX.test(value) ? value : null;
+  }
+  return null;
+}
+
+function hashGuestToken(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+function attachGuestCookie(res: NextResponse, token: string): void {
+  res.cookies.set(GUEST_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 365,
+    secure: process.env.NODE_ENV === "production",
+  });
+}
 
 export async function POST(
   req: Request,
@@ -12,101 +46,274 @@ export async function POST(
 ) {
   try {
     const ip = getClientIp(req);
-    const rl = checkRateLimit(`post-like:${ip}`, 20, 60 * 1000);
+    const rl = await checkSharedRateLimit(`post-like:${ip}`, 20, 60 * 1000);
     if (!rl.allowed) {
-      return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+      return NextResponse.json(
+        { error: "Too many requests" },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } },
+      );
+    }
+
+    const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "Invalid post ID" }, { status: 400 });
     }
 
     const session = await getServerSession(authOptions);
-    const { id } = await params;
     await dbConnect();
-    
-    // Parse body to see if it is a guest action
-    // We expect { action: 'like' | 'unlike' } for guests since we can't track their state on server
-    let body = {};
+
+    let body: Record<string, unknown> | null = null;
     try {
-        body = await req.json();
-    } catch (e) {}
-    
-    const guestAction = (body as any).action; 
+      const parsed = await req.json();
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      body = null;
+    }
+
+    const action = body?.action;
 
     if (!session) {
-      // Guest Mode: Just update count based on client-side state
-      if (!guestAction || !['like', 'unlike'].includes(guestAction)) {
-           // Default to 'like' if not specified, or handle error?
-           // For simplicity let's increment if no specific valid action provided, 
-           // BUT purely blindly incrementing is risky. Let's assume 'like'.
-           // actually, better to require it.
-           // Let's implement simple toggle:
-           // If FE says 'like', we inc. If 'unlike', we dec.
-           // If nothing, we assume 'like' (legacy).
+      // Guest Mode: Require explicit action + persistent server-side guest identity (idempotent per cookie/post)
+      if (action !== "like" && action !== "unlike") {
+        return NextResponse.json(
+          { error: "Invalid action. Expected 'like' or 'unlike'." },
+          { status: 400 }
+        );
       }
 
-      const increment = guestAction === 'unlike' ? -1 : 1;
-
-      // Prevent guest unlike from driving likes below 0
-      const filter = increment < 0 ? { _id: id, likes: { $gt: 0 } } : { _id: id };
-      const post = await Post.findOneAndUpdate(
-        filter,
-        { $inc: { likes: increment } },
-        { new: true }
-      );
-
-      if (!post && increment < 0) {
-        const existing = await Post.findById(id);
-        if (!existing) return NextResponse.json({ error: "Post not found" }, { status: 404 });
-        return NextResponse.json({ likes: existing.likes, hasLiked: false, message: "Success" });
-      }
-      
-      if (!post) {
+      const existingPost = await Post.findById(id).select("likes").lean();
+      if (!existingPost) {
         return NextResponse.json({ error: "Post not found" }, { status: 404 });
       }
 
-      return NextResponse.json({
-         likes: post.likes,
-         hasLiked: guestAction !== 'unlike', // Echo back
-         message: "Success"
+      const postObjId = new mongoose.Types.ObjectId(id);
+      const existingToken = parseGuestTokenFromCookie(req.headers.get("cookie"));
+
+      if (action === "unlike") {
+        if (!existingToken) {
+          return NextResponse.json({
+            likes: existingPost.likes,
+            hasLiked: false,
+            message: "Unliked",
+          });
+        }
+
+        const deleted = await GuestPostLike.findOneAndDelete({
+          postId: postObjId,
+          guestIdHash: hashGuestToken(existingToken),
+        }).lean();
+
+        if (!deleted) {
+          return NextResponse.json({
+            likes: existingPost.likes,
+            hasLiked: false,
+            message: "Unliked",
+          });
+        }
+
+        const updatedPost = await Post.findOneAndUpdate(
+          { _id: id, likes: { $gt: 0 } },
+          { $inc: { likes: -1 } },
+          { new: true },
+        ).select("likes");
+
+        return NextResponse.json({
+          likes: updatedPost ? updatedPost.likes : existingPost.likes,
+          hasLiked: false,
+          message: "Unliked",
+        });
+      }
+
+      // action === "like"
+      const isNewGuest = !existingToken;
+      const guestToken = existingToken ?? crypto.randomBytes(24).toString("hex");
+      const guestIdHash = hashGuestToken(guestToken);
+
+      let inserted = false;
+      try {
+        await GuestPostLike.create({ postId: postObjId, guestIdHash });
+        inserted = true;
+      } catch (dupErr: unknown) {
+        const mongoErr = dupErr as { code?: number };
+        if (mongoErr?.code !== 11000) {
+          throw dupErr;
+        }
+      }
+
+      let likes = existingPost.likes;
+      if (inserted) {
+        const updatedPost = await Post.findByIdAndUpdate(
+          id,
+          { $inc: { likes: 1 } },
+          { new: true },
+        ).select("likes");
+        if (!updatedPost) {
+          await GuestPostLike.deleteOne({ postId: postObjId, guestIdHash });
+          return NextResponse.json({ error: "Post not found" }, { status: 404 });
+        }
+        likes = updatedPost.likes;
+      }
+
+      const res = NextResponse.json({
+        likes,
+        hasLiked: true,
+        message: "Liked",
       });
+      if (isNewGuest) {
+        attachGuestCookie(res, guestToken);
+      }
+      return res;
     }
 
-    // Authenticated Mode (Keep existing logic)
-    const userId = (session.user as any).id;
-    const user = await User.findById(userId);
-
-    if (!user) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
+    // Authenticated Mode: atomic conditional updates prevent read-modify-write race conditions
+    const userId = (session.user as { id?: string } | undefined)?.id;
+    if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const hasLiked = user.likedPosts.some((postId: any) => postId.toString() === id);
-
-    let post;
-    if (hasLiked) {
-      // Unlike
-      await User.findByIdAndUpdate(userId, { $pull: { likedPosts: id } });
-      post = await Post.findByIdAndUpdate(
-        id,
-        { $inc: { likes: -1 } },
-        { new: true }
-      );
-    } else {
-      // Like
-      await User.findByIdAndUpdate(userId, { $addToSet: { likedPosts: id } });
-      post = await Post.findByIdAndUpdate(
-        id,
-        { $inc: { likes: 1 } },
-        { new: true }
-      );
-    }
-
-    if (!post) {
+    const postExists = await Post.exists({ _id: id });
+    if (!postExists) {
       return NextResponse.json({ error: "Post not found" }, { status: 404 });
     }
 
+    const postObjId = new mongoose.Types.ObjectId(id);
+
+    const tryLike = async () => {
+      const updatedUser = await User.findOneAndUpdate(
+        { _id: userId, likedPosts: { $ne: postObjId } },
+        { $addToSet: { likedPosts: postObjId } },
+        { new: true }
+      ).select("_id");
+
+      if (!updatedUser) return null;
+
+      const updatedPost = await Post.findByIdAndUpdate(
+        id,
+        { $inc: { likes: 1 } },
+        { new: true }
+      ).select("likes");
+
+      if (!updatedPost) {
+        await User.findByIdAndUpdate(userId, { $pull: { likedPosts: postObjId } });
+        return "post_not_found" as const;
+      }
+
+      return { likes: updatedPost.likes, hasLiked: true, message: "Liked" };
+    };
+
+    const tryUnlike = async () => {
+      const updatedUser = await User.findOneAndUpdate(
+        { _id: userId, likedPosts: postObjId },
+        { $pull: { likedPosts: postObjId } },
+        { new: true }
+      ).select("_id");
+
+      if (!updatedUser) return null;
+
+      let updatedPost = await Post.findOneAndUpdate(
+        { _id: id, likes: { $gt: 0 } },
+        { $inc: { likes: -1 } },
+        { new: true }
+      ).select("likes");
+
+      if (!updatedPost) {
+        updatedPost = await Post.findById(id).select("likes");
+      }
+
+      if (!updatedPost) {
+        return "post_not_found" as const;
+      }
+
+      return { likes: updatedPost.likes, hasLiked: false, message: "Unliked" };
+    };
+
+    // Honor explicit action idempotently when supplied; otherwise perform atomic conditional toggle
+    if (action === "like") {
+      const likeResult = await tryLike();
+      if (likeResult === "post_not_found") {
+        return NextResponse.json({ error: "Post not found" }, { status: 404 });
+      }
+      if (likeResult) {
+        return NextResponse.json(likeResult, { status: 200 });
+      }
+      const userExists = await User.exists({ _id: userId });
+      if (!userExists) {
+        return NextResponse.json({ error: "User not found" }, { status: 404 });
+      }
+      const currentPost = await Post.findById(id).select("likes").lean();
+      if (!currentPost) {
+        return NextResponse.json({ error: "Post not found" }, { status: 404 });
+      }
+      return NextResponse.json(
+        { likes: currentPost.likes, hasLiked: true, message: "Liked" },
+        { status: 200 }
+      );
+    }
+
+    if (action === "unlike") {
+      const unlikeResult = await tryUnlike();
+      if (unlikeResult === "post_not_found") {
+        return NextResponse.json({ error: "Post not found" }, { status: 404 });
+      }
+      if (unlikeResult) {
+        return NextResponse.json(unlikeResult, { status: 200 });
+      }
+      const userExists = await User.exists({ _id: userId });
+      if (!userExists) {
+        return NextResponse.json({ error: "User not found" }, { status: 404 });
+      }
+      const currentPost = await Post.findById(id).select("likes").lean();
+      if (!currentPost) {
+        return NextResponse.json({ error: "Post not found" }, { status: 404 });
+      }
+      return NextResponse.json(
+        { likes: currentPost.likes, hasLiked: false, message: "Unliked" },
+        { status: 200 }
+      );
+    }
+
+    if (action !== undefined) {
+      return NextResponse.json(
+        { error: "Invalid action. Expected 'like' or 'unlike'." },
+        { status: 400 }
+      );
+    }
+
+    const likeResult = await tryLike();
+    if (likeResult === "post_not_found") {
+      return NextResponse.json({ error: "Post not found" }, { status: 404 });
+    }
+    if (likeResult) {
+      return NextResponse.json(likeResult, { status: 200 });
+    }
+
+    const unlikeResult = await tryUnlike();
+    if (unlikeResult === "post_not_found") {
+      return NextResponse.json({ error: "Post not found" }, { status: 404 });
+    }
+    if (unlikeResult) {
+      return NextResponse.json(unlikeResult, { status: 200 });
+    }
+
+    const user = await User.findById(userId).select("likedPosts").lean();
+    if (!user) {
+      return NextResponse.json({ error: "User not found" }, { status: 404 });
+    }
+    const currentPost = await Post.findById(id).select("likes").lean();
+    if (!currentPost) {
+      return NextResponse.json({ error: "Post not found" }, { status: 404 });
+    }
+    const hasLikedNow = Array.isArray(user.likedPosts)
+      ? user.likedPosts.some((postId: unknown) => String(postId) === id)
+      : false;
+
     return NextResponse.json(
       {
-        likes: post.likes,
-        hasLiked: !hasLiked,
-        message: hasLiked ? "Unliked" : "Liked",
+        likes: currentPost.likes,
+        hasLiked: hasLikedNow,
+        message: hasLikedNow ? "Liked" : "Unliked",
       },
       { status: 200 }
     );

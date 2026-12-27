@@ -42,8 +42,9 @@ async function getBlogData(searchParams: {
     };
 
     const postsPerPage = 12;
-    const currentPage = Number(searchParams.page) || 1;
-    const skip = (currentPage - 1) * postsPerPage;
+    const rawPage = Number(searchParams.page);
+    const requestedPage =
+      Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
 
     // 1. Fetch Categories
     const allCategories = (await Category.find({})
@@ -88,7 +89,7 @@ async function getBlogData(searchParams: {
 
     // 2.5 Fetch Author Details if filtering by Author
     let filterLabel = "";
-    if (searchParams.author) {
+    if (searchParams.author && /^[a-fA-F0-9]{24}$/.test(searchParams.author)) {
       try {
         const authorDoc = await User.findById(searchParams.author).select(
           "name",
@@ -165,6 +166,8 @@ async function getBlogData(searchParams: {
     // 5. Fetch Count & Posts
     const totalPosts = await Post.countDocuments(query);
     const totalPages = Math.ceil(totalPosts / postsPerPage);
+    const currentPage = totalPages > 0 ? Math.min(requestedPage, totalPages) : 1;
+    const skip = (currentPage - 1) * postsPerPage;
 
     const feedPosts = await Post.find(query)
       .sort(sortQuery)
@@ -282,7 +285,7 @@ export default async function BlogPage(props: {
               </span>
             </div>
             <Link
-              href={`/blog/${latestBreaking.slug}`}
+              href={`/blog/${encodeURIComponent(latestBreaking.slug)}`}
               className="hidden md:inline text-accent hover:underline"
             >
               Read Story &rarr;
@@ -374,7 +377,7 @@ export default async function BlogPage(props: {
                 <>
                   <div className="grid grid-cols-1 gap-8">
                     {feedPosts.map((post: any) => (
-                      <Link key={post._id} href={`/blog/${post.slug}`}>
+                      <Link key={post._id} href={`/blog/${encodeURIComponent(post.slug)}`}>
                         <div className="flex flex-col md:flex-row gap-6 group cursor-pointer bg-transparent border-b border-white/5 light:border-border pb-8 hover:border-accent/30 transition-all">
                           <div className="relative w-full md:w-72 h-52 rounded-xl overflow-hidden shrink-0 bg-zinc-800 light:bg-surface-elevated">
                             <Image
@@ -445,7 +448,7 @@ export default async function BlogPage(props: {
                     {popularTags.map((tag) => (
                       <Link
                         key={tag}
-                        href={`/blog?category=${tag}`}
+                        href={`/blog?category=${encodeURIComponent(tag)}`}
                         className="text-xs font-medium text-zinc-400 light:text-muted bg-white/5 light:bg-card hover:bg-white/10 light:hover:bg-surface-elevated hover:text-white light:hover:text-foreground px-3 py-1.5 rounded-full border border-white/5 light:border-border transition-colors"
                       >
                         {tag}
@@ -463,7 +466,7 @@ export default async function BlogPage(props: {
                     {trendingPosts.map((pick, index) => (
                       <Link
                         key={pick._id}
-                        href={`/blog/${pick.slug}`}
+                        href={`/blog/${encodeURIComponent(pick.slug)}`}
                         className="flex gap-4 group items-start p-3 -mx-3 rounded-xl hover:bg-white/5 light:hover:bg-surface-elevated transition-colors"
                       >
                         <span className="text-4xl font-black text-white/10 light:text-[#181613]/15 group-hover:text-accent/50 font-display -mt-2 transition-colors">

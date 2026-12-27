@@ -5,6 +5,7 @@ const UserSchema = new Schema(
     name: { type: String, required: true },
     email: { type: String, required: true, unique: true },
     password: { type: String }, // Optional because of OAuth
+    emailVerified: { type: Boolean }, // No default: undefined = legacy, false = unverified password signup, true = verified
     image: { type: String, default: "" },
     roles: { 
       type: [String], 

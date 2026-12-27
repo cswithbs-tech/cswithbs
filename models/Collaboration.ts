@@ -27,7 +27,7 @@ const CollaborationSchema = new Schema(
     coAuthors: [{ type: Schema.Types.ObjectId, ref: 'User' }],
     event: { type: String, required: true },
     mentor: { type: String, required: true },
-    status: { type: String, enum: ['draft', 'published'], default: 'published' },
+    status: { type: String, enum: ['draft', 'published'], default: 'draft' },
     isFeatured: { type: Boolean, default: false },
   },
   { timestamps: true }

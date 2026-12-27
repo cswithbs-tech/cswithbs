@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import dbConnect from "@/lib/db";
 import Subscriber from "@/models/Subscriber";
-import { checkRateLimit, escapeRegex, getClientIp } from "@/lib/security";
+import { escapeRegex, getClientIp } from "@/lib/security";
+import { checkSharedRateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
   try {
     const ip = getClientIp(req);
-    const rl = checkRateLimit(`unsubscribe:${ip}`, 10, 15 * 60 * 1000);
+    const rl = await checkSharedRateLimit(`unsubscribe:${ip}`, 10, 15 * 60 * 1000);
     if (!rl.allowed) {
       return NextResponse.json(
         { error: "Too many requests. Please try again later." },

@@ -10,11 +10,11 @@ interface Comment {
   _id: string;
   content: string;
   createdAt: string;
-  author: {
-    name: string;
+  author?: {
+    name?: string;
     image?: string;
-    role: "user" | "admin";
-  };
+    roles?: string[];
+  } | null;
 }
 
 export const CommentsSection = ({
@@ -26,6 +26,10 @@ export const CommentsSection = ({
 }) => {
   const { data: session } = useSession();
   const [comments, setComments] = useState<Comment[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [newComment, setNewComment] = useState("");
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -33,21 +37,41 @@ export const CommentsSection = ({
   const pathname = usePathname();
 
   useEffect(() => {
-    fetchComments();
+    fetchComments(1, false);
   }, [postId]);
 
-  const fetchComments = async () => {
-    setLoading(true);
+  const fetchComments = async (targetPage: number, append: boolean) => {
+    if (append) setLoadingMore(true);
+    else setLoading(true);
     try {
-      const res = await fetch(`/api/comments?postId=${postId}`);
+      const res = await fetch(
+        `/api/comments?postId=${encodeURIComponent(postId)}&page=${targetPage}&limit=20`
+      );
       if (res.ok) {
         const data = await res.json();
-        setComments(data);
+        const items: Comment[] = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.comments)
+            ? data.comments
+            : [];
+        const pagination = !Array.isArray(data) ? data?.pagination : null;
+
+        setComments((prev) => {
+          if (!append) return items;
+          const seen = new Set(prev.map((c) => c._id));
+          return [...prev, ...items.filter((c) => !seen.has(c._id))];
+        });
+        setPage(pagination?.page ?? targetPage);
+        setTotalCount(
+          typeof pagination?.total === "number" ? pagination.total : items.length
+        );
+        setHasMore(Boolean(pagination?.hasMore));
       }
     } catch (error) {
       console.error("Failed to fetch comments");
     } finally {
-      setLoading(false);
+      if (append) setLoadingMore(false);
+      else setLoading(false);
     }
   };
 
@@ -65,7 +89,8 @@ export const CommentsSection = ({
 
       if (res.ok) {
         const comment = await res.json();
-        setComments([comment, ...comments]);
+        setComments((prev) => [comment, ...prev]);
+        setTotalCount((prev) => prev + 1);
         setNewComment("");
       }
     } catch (error) {
@@ -80,7 +105,7 @@ export const CommentsSection = ({
       <h3 className="text-2xl font-bold text-white light:text-foreground mb-8">
         Comments{" "}
         <span className="text-zinc-500 light:text-muted text-lg font-normal">
-          ({comments.length})
+          ({totalCount})
         </span>
       </h3>
 
@@ -107,7 +132,7 @@ export const CommentsSection = ({
                   />
                 ) : (
                   <div className="h-full w-full flex items-center justify-center text-white light:text-foreground text-xs">
-                    {session.user?.name?.charAt(0)}
+                    {session.user?.name?.charAt(0) || "?"}
                   </div>
                 )}
               </div>
@@ -142,7 +167,7 @@ export const CommentsSection = ({
               Sign in to share your thoughts and interact with other readers.
             </p>
             <div className="flex justify-center gap-4">
-              <Link href={`/login?callbackUrl=${pathname}`}>
+              <Link href={`/login?callbackUrl=${encodeURIComponent(pathname || "/")}`}>
                 <Button variant="primary">Log In</Button>
               </Link>
               <Link href="/signup">
@@ -160,46 +185,65 @@ export const CommentsSection = ({
             Loading comments...
           </div>
         ) : comments.length > 0 ? (
-          comments.map((comment) => (
-            <div key={comment._id} className="flex gap-4 group">
-              <div className="h-10 w-10 rounded-full bg-zinc-800 light:bg-surface-elevated flex-shrink-0 overflow-hidden ring-2 ring-white/5 light:ring-border">
-                {comment.author.image &&
-                comment.author.image.startsWith("http") ? (
-                  <img
-                    src={comment.author.image}
-                    alt={comment.author.name}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="h-full w-full flex items-center justify-center text-white light:text-foreground text-xs">
-                    {comment.author.name.charAt(0)}
-                  </div>
-                )}
-              </div>
-              <div className="flex-1">
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="font-bold text-white light:text-foreground text-sm">
-                    {comment.author.name}
-                  </span>
-                  {comment.author.role?.includes("ADMIN") && (
-                    <span className="bg-accent/10 text-accent text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider border border-accent/20">
-                      Admin
-                    </span>
+          comments.map((comment) => {
+            const authorName = comment.author?.name?.trim() || "Deleted User";
+            const authorImage =
+              typeof comment.author?.image === "string" &&
+              !/[\u0000-\u001f\u007f]/.test(comment.author.image) &&
+              (comment.author.image.startsWith("https://") ||
+                comment.author.image.startsWith("http://") ||
+                (comment.author.image.startsWith("/") &&
+                  !comment.author.image.startsWith("//") &&
+                  !comment.author.image.startsWith("/\\")))
+                ? comment.author.image
+                : "";
+            const normalizedRoles = Array.isArray(comment.author?.roles)
+              ? comment.author.roles.map((r) => String(r).toUpperCase())
+              : [];
+            const isSuperAdminAuthor = normalizedRoles.includes("SUPER_ADMIN");
+            const isAdminAuthor =
+              isSuperAdminAuthor || normalizedRoles.includes("ADMIN");
+
+            return (
+              <div key={comment._id} className="flex gap-4 group">
+                <div className="h-10 w-10 rounded-full bg-zinc-800 light:bg-surface-elevated flex-shrink-0 overflow-hidden ring-2 ring-white/5 light:ring-border">
+                  {authorImage ? (
+                    <img
+                      src={authorImage}
+                      alt={authorName}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="h-full w-full flex items-center justify-center text-white light:text-foreground text-xs">
+                      {authorName.charAt(0).toUpperCase() || "?"}
+                    </div>
                   )}
-                  <span className="text-zinc-500 light:text-muted text-xs">
-                    •{" "}
-                    {new Date(comment.createdAt).toLocaleDateString(undefined, {
-                      month: "short",
-                      day: "numeric",
-                    })}
-                  </span>
                 </div>
-                <div className="text-zinc-300 light:text-[#37332E] text-sm leading-relaxed">
-                  {comment.content}
+                <div className="flex-1">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="font-bold text-white light:text-foreground text-sm">
+                      {authorName}
+                    </span>
+                    {isAdminAuthor && (
+                      <span className="bg-accent/10 text-accent text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider border border-accent/20">
+                        {isSuperAdminAuthor ? "Super Admin" : "Admin"}
+                      </span>
+                    )}
+                    <span className="text-zinc-500 light:text-muted text-xs">
+                      •{" "}
+                      {new Date(comment.createdAt).toLocaleDateString(undefined, {
+                        month: "short",
+                        day: "numeric",
+                      })}
+                    </span>
+                  </div>
+                  <div className="text-zinc-300 light:text-[#37332E] text-sm leading-relaxed">
+                    {comment.content}
+                  </div>
                 </div>
               </div>
-            </div>
-          ))
+            );
+          })
         ) : (
           <div className="text-center py-10">
             <p className="text-zinc-500 light:text-muted italic">
@@ -208,6 +252,19 @@ export const CommentsSection = ({
           </div>
         )}
       </div>
+
+      {hasMore && (
+        <div className="mt-8 flex justify-center">
+          <Button
+            variant="outline"
+            onClick={() => fetchComments(page + 1, true)}
+            isLoading={loadingMore}
+            className="rounded-full px-6"
+          >
+            Load more comments
+          </Button>
+        </div>
+      )}
     </section>
   );
 };

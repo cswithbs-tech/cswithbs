@@ -11,17 +11,20 @@ export const metadata = {
 export const revalidate = 3600; // Edge-cache for 1 hour (revalidated on edits)
 
 export default async function CollaborationsGalleryPage() {
-  await dbConnect();
-  
-  // Need to register User model to populate
-  if (typeof User === "undefined") {
-    // Should be initialized by dbConnect or import
-  }
+  let data: Array<Record<string, unknown>> = [];
+  if (process.env.SKIP_DB_STATIC_PARAMS !== "true") {
+    await dbConnect();
 
-  const data = await Collaboration.find({ status: "published" })
-    .populate("student", "name email image username")
-    .sort({ createdAt: -1 })
-    .lean();
+    // Need to register User model to populate
+    if (typeof User === "undefined") {
+      // Should be initialized by dbConnect or import
+    }
+
+    data = await Collaboration.find({ status: "published" })
+      .populate("student", "name image username")
+      .sort({ createdAt: -1 })
+      .lean();
+  }
     
   // Format for client
   const serializedData = data.map((item: any) => ({
@@ -33,7 +36,6 @@ export default async function CollaborationsGalleryPage() {
     student: item.student ? {
       _id: item.student._id.toString(),
       name: item.student.name,
-      email: item.student.email,
       image: item.student.image,
       username: item.student.username || item.student.name.replace(/\s+/g, "").toLowerCase()
     } : null,

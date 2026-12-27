@@ -89,15 +89,20 @@ export async function generateMetadata({
   await dbConnect();
   const subject = await Subject.findOne({
     slug: courseSlug,
-    status: { $ne: "draft" },
+    status: "published",
   })
     .select("name")
     .lean();
   if (!subject) return { title: "Lesson Not Found" };
 
+  const now = new Date();
   const currentNote = await Note.findOne({
     subject: subject._id,
     slug: lessonSlug,
+    $or: [
+      { status: "published" },
+      { status: "scheduled", scheduledPublishDate: { $lte: now } },
+    ],
   })
     .select("title excerpt")
     .lean();
@@ -130,7 +135,7 @@ async function getNoteData(subjectSlug: string, noteSlug: string) {
 
   const subject = await Subject.findOne({
     slug: subjectSlug,
-    status: { $ne: "draft" },
+    status: "published",
   }).lean();
   if (!subject) return null;
 

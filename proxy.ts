@@ -55,7 +55,7 @@ export async function proxy(req: NextRequest) {
 
   if (isAuthPage || isAdminPage || isWritersHubPage) {
     const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
-    const isAuth = Boolean(token);
+    const isAuth = Boolean(token && !token.invalidated && token.id);
 
     if (isAuthPage) {
       if (isAuth) {

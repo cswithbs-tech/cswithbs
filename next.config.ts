@@ -42,8 +42,14 @@ const nextConfig: NextConfig = {
         hostname: "ui-avatars.com",
       },
     ],
+    // Kept temporarily because podcasts/page.tsx and resources/page.tsx render
+    // extensionless https://placehold.co/* URLs (image/svg+xml) via next/image
+    // without `unoptimized`. Local /images/logo.svg auto-skips optimization in Next.js 16.
+    // Remove dangerouslyAllowSVG once those placeholders use /png or `unoptimized`.
     dangerouslyAllowSVG: true,
-    contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
+    contentDispositionType: "attachment",
+    contentSecurityPolicy:
+      "default-src 'self'; script-src 'none'; frame-src 'none'; sandbox;",
   },
   async headers() {
     return [

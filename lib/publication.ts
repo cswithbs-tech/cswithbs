@@ -22,6 +22,18 @@ export function buildPublishedFilter(now: Date = new Date()) {
 }
 
 /**
+ * Returns the MongoDB filter for the public RSS feed:
+ * live articles only, excluding `noindex` and `isRestricted` posts.
+ */
+export function buildPublicFeedFilter(now: Date = new Date()) {
+  return {
+    ...buildPublishedFilter(now),
+    noindex: { $ne: true },
+    isRestricted: { $ne: true },
+  };
+}
+
+/**
  * Checks in memory whether a document is currently publicly live.
  */
 export function isContentLive(

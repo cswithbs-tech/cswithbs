@@ -7,6 +7,14 @@ import User from "@/models/User";
 import cloudinary from "@/lib/cloudinary";
 import { getSiteSettings } from "@/lib/settings";
 import {
+  getClientIp,
+  isValidUploadMagicBytes,
+  PayloadTooLargeError,
+  readBodyWithinLimit,
+} from "@/lib/security";
+import { checkSharedRateLimit } from "@/lib/rate-limit";
+import { getPaymentScreenshotApiUrl } from "@/lib/payment-screenshot";
+import {
   getPaymentReferenceCode,
   hasActiveProAccess,
   parseProPaymentConfig,
@@ -32,51 +40,6 @@ const MAX_MULTIPART_REQUEST_BYTES = 5 * 1024 * 1024;
 const MAX_JSON_REQUEST_BYTES = 16 * 1024;
 const MAX_REQUESTS_PER_24H = 3;
 const UTR_REGEX = /^[A-Z0-9]{10,22}$/;
-
-function isValidImageBuffer(buf: Buffer): boolean {
-  if (buf.length < 12) return false;
-  // JPEG: FF D8 FF
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
-  // PNG: 89 50 4E 47
-  if (
-    buf[0] === 0x89 &&
-    buf[1] === 0x50 &&
-    buf[2] === 0x4e &&
-    buf[3] === 0x47
-  ) {
-    return true;
-  }
-  // GIF: GIF87a / GIF89a
-  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) {
-    return true;
-  }
-  // WEBP: RIFF....WEBP
-  if (
-    buf[0] === 0x52 &&
-    buf[1] === 0x49 &&
-    buf[2] === 0x46 &&
-    buf[3] === 0x46 &&
-    buf[8] === 0x57 &&
-    buf[9] === 0x45 &&
-    buf[10] === 0x42 &&
-    buf[11] === 0x50
-  ) {
-    return true;
-  }
-  // AVIF / HEIF: ....ftyp + valid image brand (avif, avis, heic, heix, mif1, msf1)
-  if (
-    buf[4] === 0x66 &&
-    buf[5] === 0x74 &&
-    buf[6] === 0x79 &&
-    buf[7] === 0x70
-  ) {
-    const brand = buf.subarray(8, 12).toString("ascii").toLowerCase();
-    return ["avif", "avis", "heic", "heix", "hevc", "hevx", "mif1", "msf1"].includes(
-      brand,
-    );
-  }
-  return false;
-}
 
 function isValidUtr(value: string): boolean {
   if (!UTR_REGEX.test(value)) return false;
@@ -105,7 +68,7 @@ export async function GET() {
       utrNumber: r.utrNumber,
       referenceCode:
         r.referenceCode || getPaymentReferenceCode(sessionUser.id),
-      screenshotUrl: r.screenshotUrl || "",
+      screenshotUrl: getPaymentScreenshotApiUrl(r),
       note: r.note || "",
       status: r.status,
       adminNote: r.adminNote || "",
@@ -134,6 +97,41 @@ export async function POST(req: Request) {
         { error: "Please log in before submitting a payment request." },
         { status: 401 },
       );
+    }
+
+    // Enforce shared rate limiting by account + IP BEFORE settings/DB/body parsing
+    const ip = getClientIp(req);
+    const [acctRl, ipRl] = await Promise.all([
+      checkSharedRateLimit(`payment-req:${sessionUser.id}`, 10, 15 * 60 * 1000),
+      checkSharedRateLimit(`payment-req-ip:${ip}`, 20, 15 * 60 * 1000),
+    ]);
+    if (!acctRl.allowed || !ipRl.allowed) {
+      const retryAfter = Math.max(acctRl.retryAfterSeconds, ipRl.retryAfterSeconds);
+      return NextResponse.json(
+        { error: "Too many payment submission attempts. Please wait and try again." },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } },
+      );
+    }
+
+    // Enforce declared request size BEFORE settings/DB/body parsing
+    const contentType = req.headers.get("content-type") || "";
+    const isMultipart = contentType.includes("multipart/form-data");
+    const maxRequestBytes = isMultipart
+      ? MAX_MULTIPART_REQUEST_BYTES
+      : MAX_JSON_REQUEST_BYTES;
+    const contentLengthHeader = req.headers.get("content-length");
+    if (contentLengthHeader) {
+      const contentLength = Number(contentLengthHeader);
+      if (Number.isFinite(contentLength) && contentLength > maxRequestBytes) {
+        return NextResponse.json(
+          {
+            error: isMultipart
+              ? "Screenshot upload request is too large (max 4 MB)."
+              : "Request payload is too large.",
+          },
+          { status: 413 },
+        );
+      }
     }
 
     const settings = await getSiteSettings();
@@ -194,32 +192,36 @@ export async function POST(req: Request) {
       );
     }
 
-    const contentType = req.headers.get("content-type") || "";
-    const contentLengthHeader = req.headers.get("content-length");
-    if (contentLengthHeader) {
-      const contentLength = Number(contentLengthHeader);
-      const maxRequestBytes = contentType.includes("multipart/form-data")
-        ? MAX_MULTIPART_REQUEST_BYTES
-        : MAX_JSON_REQUEST_BYTES;
-      if (Number.isFinite(contentLength) && contentLength > maxRequestBytes) {
+    let rawBody: Uint8Array;
+    try {
+      rawBody = await readBodyWithinLimit(req, maxRequestBytes);
+    } catch (readErr) {
+      if (readErr instanceof PayloadTooLargeError) {
         return NextResponse.json(
           {
-            error: contentType.includes("multipart/form-data")
+            error: isMultipart
               ? "Screenshot upload request is too large (max 4 MB)."
               : "Request payload is too large.",
           },
           { status: 413 },
         );
       }
+      return NextResponse.json(
+        { error: "Failed to read request payload." },
+        { status: 400 },
+      );
     }
 
     let utrNumber = "";
     let note = "";
-    let screenshotUrl = "";
+    let screenshotPublicId = "";
+    let screenshotFormat = "";
     let pendingFile: File | null = null;
 
-    if (contentType.includes("multipart/form-data")) {
-      const formData = await req.formData();
+    if (isMultipart) {
+      const formData = await new Response(Buffer.from(rawBody), {
+        headers: { "content-type": contentType },
+      }).formData();
       utrNumber = String(formData.get("utrNumber") || "")
         .replace(/\s+/g, "")
         .toUpperCase();
@@ -244,7 +246,7 @@ export async function POST(req: Request) {
     } else {
       let body: Record<string, unknown>;
       try {
-        body = (await req.json()) as Record<string, unknown>;
+        body = JSON.parse(Buffer.from(rawBody).toString("utf8")) as Record<string, unknown>;
       } catch {
         return NextResponse.json(
           { error: "Invalid request payload." },
@@ -256,7 +258,8 @@ export async function POST(req: Request) {
         .toUpperCase();
       note = String(body.note || "").trim().slice(0, 300);
       // Ignore arbitrary client-supplied screenshot URLs for security.
-      screenshotUrl = "";
+      screenshotPublicId = "";
+      screenshotFormat = "";
     }
 
     // Validate UTR and duplicate BEFORE uploading screenshot to Cloudinary (prevents orphaned assets)
@@ -283,28 +286,33 @@ export async function POST(req: Request) {
 
     if (pendingFile) {
       const buffer = Buffer.from(await pendingFile.arrayBuffer());
-      if (!isValidImageBuffer(buffer)) {
+      if (!isValidUploadMagicBytes(buffer, pendingFile.type)) {
         return NextResponse.json(
           { error: "Invalid image file content. Please upload a valid screenshot." },
           { status: 400 },
         );
       }
 
-      const uploaded = await new Promise<{ secure_url: string; public_id: string }>(
+      const uploaded = await new Promise<{ public_id: string; format: string }>(
         (resolve, reject) => {
           cloudinary.uploader
             .upload_stream(
               {
                 folder: "cswithbs/payment_proofs",
                 resource_type: "image",
+                type: "authenticated",
               },
               (err, result) => {
-                if (err || !result?.secure_url || !result?.public_id) {
+                if (err || !result?.public_id) {
                   reject(err || new Error("Upload failed"));
                 } else {
                   resolve({
-                    secure_url: result.secure_url,
                     public_id: result.public_id,
+                    format: (
+                      result.format ||
+                      pendingFile.type.split("/")[1] ||
+                      "png"
+                    ).toLowerCase(),
                   });
                 }
               },
@@ -312,7 +320,8 @@ export async function POST(req: Request) {
             .end(buffer);
         },
       );
-      screenshotUrl = uploaded.secure_url;
+      screenshotPublicId = uploaded.public_id;
+      screenshotFormat = uploaded.format;
       uploadedPublicId = uploaded.public_id;
     }
 
@@ -324,7 +333,10 @@ export async function POST(req: Request) {
       amountLabel: config.priceLabel,
       utrNumber,
       referenceCode,
-      screenshotUrl,
+      screenshotUrl: "",
+      screenshotPublicId,
+      screenshotFormat,
+      screenshotDeliveryType: "authenticated",
       note,
       status: "pending",
     });
@@ -340,7 +352,7 @@ export async function POST(req: Request) {
           amountLabel: created.amountLabel,
           utrNumber: created.utrNumber,
           referenceCode: created.referenceCode || referenceCode,
-          screenshotUrl: created.screenshotUrl || "",
+          screenshotUrl: getPaymentScreenshotApiUrl(created),
           note: created.note || "",
           status: created.status,
           adminNote: "",
@@ -355,6 +367,7 @@ export async function POST(req: Request) {
       try {
         await cloudinary.uploader.destroy(uploadedPublicId, {
           resource_type: "image",
+          type: "authenticated",
         });
       } catch (cleanupError) {
         console.error("Failed to clean up orphaned payment screenshot:", cleanupError);

@@ -26,6 +26,14 @@ import { parseProPaymentConfig } from "@/lib/pro-settings";
 export const revalidate = 3600;
 
 async function getCoursesPageData() {
+  if (process.env.SKIP_DB_STATIC_PARAMS === "true") {
+    return {
+      subjects: [],
+      stats: { subjects: 0, chapters: 0, notes: 0 },
+      recentNotes: [],
+    };
+  }
+
   const { subjects, totalChapters, totalNotes } = await getPublishedSubjectsWithCounts();
 
   await dbConnect();

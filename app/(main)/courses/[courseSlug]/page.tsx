@@ -46,7 +46,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { courseSlug } = await params;
   await dbConnect();
-  const subject = await Subject.findOne({ slug: courseSlug, status: { $ne: "draft" } }).lean();
+  const subject = await Subject.findOne({ slug: courseSlug, status: "published" }).lean();
 
   if (!subject) {
     return {
@@ -79,7 +79,7 @@ export async function generateMetadata({
 async function getCourseData(courseSlug: string) {
   await dbConnect();
 
-  const subject = await Subject.findOne({ slug: courseSlug, status: { $ne: "draft" } }).lean();
+  const subject = await Subject.findOne({ slug: courseSlug, status: "published" }).lean();
   if (!subject) return null;
 
   const chapters = await Chapter.find({ subject: subject._id })

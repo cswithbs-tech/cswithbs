@@ -67,6 +67,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const safeStatus = status === "published" ? "published" : "draft";
+
     const newCollaboration = await Collaboration.create({
       title,
       slug,
@@ -77,8 +79,8 @@ export async function POST(req: NextRequest) {
       coAuthors,
       event,
       mentor,
-      status: status || 'published',
-      isFeatured: isFeatured || false,
+      status: safeStatus,
+      isFeatured: Boolean(isFeatured),
     });
 
     revalidatePath("/research");

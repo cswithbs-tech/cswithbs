@@ -24,6 +24,9 @@ const fetchAllSettings = unstable_cache(
  * Deduplicated per-request via React cache() and across requests via unstable_cache (1h TTL + tag invalidation).
  */
 export const getSiteSettings = cache(async (): Promise<Record<string, unknown>> => {
+  if (process.env.SKIP_DB_STATIC_PARAMS === 'true') {
+    return {};
+  }
   try {
     return await fetchAllSettings();
   } catch (error) {

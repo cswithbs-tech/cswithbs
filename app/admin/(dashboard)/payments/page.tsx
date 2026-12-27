@@ -26,6 +26,12 @@ interface PaymentRequestRow {
   screenshotUrl: string;
   note: string;
   status: "pending" | "approved" | "rejected";
+  fulfillmentStatus?: "pending" | "processing" | "fulfilled" | "failed" | "not_required";
+  fulfillmentAttempts?: number;
+  fulfillmentLastError?: string;
+  fulfilledAt?: string | null;
+  notificationSent?: boolean;
+  needsReconciliation?: boolean;
   adminNote: string;
   reviewedBy: string;
   reviewedAt: string | null;
@@ -43,6 +49,7 @@ interface Counts {
   pending: number;
   approved: number;
   rejected: number;
+  needsReconciliation: number;
 }
 
 function AdminPaymentsContent() {
@@ -53,9 +60,9 @@ function AdminPaymentsContent() {
   const initialTab = searchParams.get("tab") === "settings" ? "settings" : "requests";
   const [activeTab, setActiveTab] = useState<"requests" | "settings">(initialTab);
 
-  const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("pending");
+  const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected" | "needs_reconciliation">("pending");
   const [requests, setRequests] = useState<PaymentRequestRow[]>([]);
-  const [counts, setCounts] = useState<Counts>({ pending: 0, approved: 0, rejected: 0 });
+  const [counts, setCounts] = useState<Counts>({ pending: 0, approved: 0, rejected: 0, needsReconciliation: 0 });
   const [loading, setLoading] = useState(true);
   const [actingId, setActingId] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
@@ -71,7 +78,7 @@ function AdminPaymentsContent() {
   };
 
   const loadRequests = useCallback(
-    async (filter: "all" | "pending" | "approved" | "rejected") => {
+    async (filter: "all" | "pending" | "approved" | "rejected" | "needs_reconciliation") => {
       const qs = filter === "all" ? "" : `?status=${filter}`;
       const res = await fetch(`/api/admin/payments${qs}`);
       if (!res.ok) throw new Error("Failed to load payment requests");
@@ -117,7 +124,11 @@ function AdminPaymentsContent() {
     };
   }, [activeTab, loadRequests, statusFilter, showToast]);
 
-  const handleReview = async (id: string, action: "approve" | "reject", adminNote = "") => {
+  const handleReview = async (
+    id: string,
+    action: "approve" | "reject" | "retry_fulfillment" | "retry_notification",
+    adminNote = "",
+  ) => {
     setActingId(id);
     try {
       const res = await fetch(`/api/admin/payments/${id}`, {
@@ -129,8 +140,14 @@ function AdminPaymentsContent() {
       if (!res.ok) throw new Error(data.error || "Action failed");
       showToast(
         action === "approve"
-          ? "Approved! Student upgraded to Lifetime PRO."
-          : "Payment request rejected and student notified.",
+          ? data.notificationSent
+            ? "Approved! Student upgraded to Lifetime PRO."
+            : "Approved and PRO activated (notification pending — use Retry Notice)."
+          : action === "retry_fulfillment"
+            ? "PRO fulfillment completed and verified."
+            : action === "retry_notification"
+              ? "Student notification sent."
+              : "Payment request rejected and student notified.",
         "success",
       );
       setRejectModalRow(null);
@@ -210,18 +227,19 @@ function AdminPaymentsContent() {
       ) : (
         <div className="space-y-6">
           {/* Stat Cards / Filter Tabs */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             {[
               { key: "pending", label: "Pending Review", count: counts.pending, tone: "text-amber-400 border-amber-500/30 bg-amber-500/10" },
               { key: "approved", label: "Approved", count: counts.approved, tone: "text-emerald-400 border-emerald-500/30 bg-emerald-500/10" },
               { key: "rejected", label: "Rejected", count: counts.rejected, tone: "text-rose-400 border-rose-500/30 bg-rose-500/10" },
+              { key: "needs_reconciliation", label: "Needs Check", count: counts.needsReconciliation, tone: "text-orange-400 border-orange-500/30 bg-orange-500/10" },
               { key: "all", label: "All Requests", count: counts.pending + counts.approved + counts.rejected, tone: "text-zinc-200 border-zinc-700 bg-zinc-900" },
             ].map((tab) => {
               const active = statusFilter === tab.key;
               return (
                 <button
                   key={tab.key}
-                  onClick={() => setStatusFilter(tab.key as "all" | "pending" | "approved" | "rejected")}
+                  onClick={() => setStatusFilter(tab.key as "all" | "pending" | "approved" | "rejected" | "needs_reconciliation")}
                   className={`p-4 rounded-xl border text-left transition-all ${
                     active
                       ? `${tab.tone} ring-1 ring-white/20`
@@ -354,9 +372,31 @@ function AdminPaymentsContent() {
                             </span>
                           )}
                           {row.status === "approved" && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                              <CheckCircle2 className="w-3 h-3" /> Approved
-                            </span>
+                            <div className="space-y-1">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                                <CheckCircle2 className="w-3 h-3" /> Approved
+                              </span>
+                              {row.fulfillmentStatus === "failed" && (
+                                <div className="text-[10px] font-bold text-rose-400">
+                                  Fulfillment failed{row.fulfillmentLastError ? `: ${row.fulfillmentLastError}` : ""}
+                                </div>
+                              )}
+                              {row.fulfillmentStatus === "processing" && (
+                                <div className="text-[10px] font-bold text-amber-400">
+                                  Processing...
+                                </div>
+                              )}
+                              {row.needsReconciliation && row.fulfillmentStatus === "fulfilled" && (
+                                <div className="text-[10px] font-bold text-orange-400">
+                                  No active PRO on account
+                                </div>
+                              )}
+                              {row.fulfillmentStatus === "fulfilled" && !row.notificationSent && row.method === "upi_request" && (
+                                <div className="text-[10px] text-amber-300">
+                                  Notice pending
+                                </div>
+                              )}
+                            </div>
                           )}
                           {row.status === "rejected" && (
                             <div>
@@ -397,9 +437,33 @@ function AdminPaymentsContent() {
                                 </button>
                               </>
                             ) : (
-                              <span className="text-[11px] text-zinc-500">
-                                {row.reviewedBy ? `By ${row.reviewedBy}` : "Reviewed"}
-                              </span>
+                              <div className="flex flex-col items-end gap-1.5">
+                                {row.method === "upi_request" && row.needsReconciliation && row.user && (
+                                  <button
+                                    onClick={() => handleReview(row._id, "retry_fulfillment")}
+                                    disabled={actingId === row._id}
+                                    className="px-2.5 py-1 rounded-lg bg-orange-500/20 hover:bg-orange-500/30 text-orange-300 border border-orange-500/30 text-[11px] font-bold transition-colors disabled:opacity-50"
+                                  >
+                                    {actingId === row._id ? "..." : "Retry Fulfillment"}
+                                  </button>
+                                )}
+                                {row.method === "upi_request" &&
+                                  ((row.status === "approved" && row.fulfillmentStatus === "fulfilled") ||
+                                    row.status === "rejected") &&
+                                  !row.notificationSent &&
+                                  row.user && (
+                                    <button
+                                      onClick={() => handleReview(row._id, "retry_notification")}
+                                      disabled={actingId === row._id}
+                                      className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-[11px] font-bold transition-colors disabled:opacity-50"
+                                    >
+                                      {actingId === row._id ? "..." : "Retry Notice"}
+                                    </button>
+                                  )}
+                                <span className="text-[11px] text-zinc-500">
+                                  {row.reviewedBy ? `By ${row.reviewedBy}` : "Reviewed"}
+                                </span>
+                              </div>
                             )}
                           </div>
                         </td>

@@ -7,7 +7,8 @@ import dbConnect from "@/lib/db";
 import User from "@/models/User";
 import Setting from "@/models/Setting";
 import Notification from "@/models/Notification";
-import { checkRateLimit, getClientIp } from "@/lib/security";
+import { getClientIp } from "@/lib/security";
+import { checkSharedRateLimit } from "@/lib/rate-limit";
 
 interface DbUserClaims {
   _id: { toString(): string };
@@ -88,8 +89,10 @@ export const authOptions: NextAuthOptions = {
         });
         const ip = getClientIp(syntheticReq);
 
-        const ipRl = checkRateLimit(`login-ip:${ip}`, 30, 15 * 60 * 1000);
-        const pairRl = checkRateLimit(`login:${ip}:${email}`, 10, 15 * 60 * 1000);
+        const [ipRl, pairRl] = await Promise.all([
+          checkSharedRateLimit(`login-ip:${ip}`, 30, 15 * 60 * 1000),
+          checkSharedRateLimit(`login:${ip}:${email}`, 10, 15 * 60 * 1000),
+        ]);
         if (!ipRl.allowed || !pairRl.allowed) {
           throw new Error("Too many login attempts. Please try again later.");
         }
@@ -190,9 +193,13 @@ export const authOptions: NextAuthOptions = {
 
         try {
           await dbConnect();
-          const existingUser = await User.findOne({ email: normalizedEmail })
-            .select("_id")
-            .lean();
+          const existingUser = (await User.findOne({ email: normalizedEmail })
+            .select("_id password emailVerified")
+            .lean()) as {
+            _id: unknown;
+            password?: string;
+            emailVerified?: boolean | null;
+          } | null;
 
           if (!existingUser) {
             const regSetting = await Setting.findOne({ key: "registration_enabled" }).lean();
@@ -211,6 +218,7 @@ export const authOptions: NextAuthOptions = {
               email: normalizedEmail,
               image: typeof user.image === "string" ? user.image : "",
               roles: ["USER"],
+              emailVerified: true,
             });
 
             try {
@@ -225,6 +233,32 @@ export const authOptions: NextAuthOptions = {
             } catch (notifError) {
               console.error("Failed to send social welcome notification:", notifError);
             }
+          } else if (existingUser.emailVerified === false) {
+            // Pre-account takeover mitigation: revoke any unverified pre-planted password
+            await User.updateOne(
+              { _id: existingUser._id, emailVerified: false },
+              {
+                $unset: { password: 1 },
+                $set: { emailVerified: true },
+              },
+            );
+          } else if (
+            existingUser.emailVerified == null &&
+            !existingUser.password
+          ) {
+            // Backfill legacy OAuth-only account as verified
+            await User.updateOne(
+              {
+                _id: existingUser._id,
+                emailVerified: null,
+                $or: [
+                  { password: { $exists: false } },
+                  { password: null },
+                  { password: "" },
+                ],
+              },
+              { $set: { emailVerified: true } },
+            );
           }
 
           // Normalize email on user object so jwt() lookup always hits the exact DB record

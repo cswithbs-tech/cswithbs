@@ -15,7 +15,25 @@ function cleanOptionalUrl(val: unknown): string | undefined | null {
   if (typeof val !== "string") return null;
   const trimmed = val.trim();
   if (!trimmed) return "";
+  if (trimmed.startsWith("/\\") || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
   return isSafeUrl(trimmed) ? trimmed.slice(0, 500) : null;
+}
+
+function cleanOptionalHttpUrl(val: unknown): string | undefined | null {
+  if (val === undefined) return undefined;
+  if (typeof val !== "string") return null;
+  const trimmed = val.trim();
+  if (!trimmed) return "";
+  if (!isSafeUrl(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return trimmed.slice(0, 500);
+  } catch {
+    return null;
+  }
 }
 
 export async function PATCH(req: Request) {
@@ -63,26 +81,26 @@ export async function PATCH(req: Request) {
 
     if (body?.socialLinks && typeof body.socialLinks === "object" && !Array.isArray(body.socialLinks)) {
       const rawLinks = body.socialLinks as Record<string, unknown>;
-      const safeLinks: Record<string, string> = {};
       for (const k of ["twitter", "linkedin", "github", "facebook", "website"]) {
-        if (rawLinks[k] !== undefined) {
-          const cleaned = cleanOptionalUrl(rawLinks[k]);
+        if (Object.prototype.hasOwnProperty.call(rawLinks, k) && rawLinks[k] !== undefined) {
+          const cleaned = cleanOptionalHttpUrl(rawLinks[k]);
           if (cleaned === null) {
             return NextResponse.json(
               { error: `Invalid ${k} URL. Only http(s) links are allowed.` },
               { status: 400 },
             );
           }
-          safeLinks[k] = cleaned || "";
+          updateData[`socialLinks.${k}`] = cleaned || "";
         }
       }
-      updateData.socialLinks = safeLinks;
     }
 
     await dbConnect();
-    const updatedUser = await User.findByIdAndUpdate(userId, updateData, {
-      new: true,
-    }).select("-password");
+    const updatedUser = await User.findByIdAndUpdate(
+      userId,
+      { $set: updateData },
+      { new: true },
+    ).select("-password");
 
     return NextResponse.json({ message: "Profile updated", user: updatedUser });
   } catch (error) {

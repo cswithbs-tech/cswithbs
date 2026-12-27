@@ -7,6 +7,27 @@ import { Bell, Check, ExternalLink, Info, BellRing, BookOpen, X } from "lucide-r
 import { useRouter } from "next/navigation";
 import { formatDistanceToNow } from "date-fns";
 
+// Client-safe URL validator (rejects javascript:, data:, vbscript:, //evil.com, /\evil.com)
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+const isSafeUrl = (url: unknown): boolean => {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed || CONTROL_CHARS_RE.test(trimmed)) return false;
+  if (
+    trimmed.startsWith("/") &&
+    !trimmed.startsWith("//") &&
+    !trimmed.startsWith("/\\")
+  ) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+};
+
 // SWR fetcher
 const fetcher = (url: string) => fetch(url).then((res) => res.json());
 
@@ -173,9 +194,10 @@ export const NotificationBell = () => {
     if (!notification.isRead) {
       await handleMarkAsRead(notification._id);
     }
-    if (notification.link) {
+    const trimmedLink = notification.link?.trim();
+    if (trimmedLink && isSafeUrl(trimmedLink)) {
       setIsOpen(false);
-      router.push(notification.link);
+      router.push(trimmedLink);
     } else {
       setSelectedNotification(notification);
     }
@@ -251,12 +273,14 @@ export const NotificationBell = () => {
               </div>
             ) : (
               <div className="p-2 space-y-1">
-                {notifications.map((notification) => (
+                {notifications.map((notification) => {
+                  const hasSafeLink = isSafeUrl(notification.link);
+                  return (
                   <div
                     key={notification._id}
                     onClick={() => handleNotificationClick(notification)}
                     className={`p-4 rounded-2xl hover:bg-white/[0.06] light:hover:bg-surface-elevated transition-all duration-200 relative group/item ${
-                      notification.link ? "cursor-pointer group" : ""
+                      hasSafeLink ? "cursor-pointer group" : ""
                     } ${!notification.isRead ? "bg-accent/[0.03] light:bg-accent/[0.06]" : ""}`}
                   >
                     <div className="flex gap-3">
@@ -286,13 +310,13 @@ export const NotificationBell = () => {
                           {notification.message}
                         </p>
                         
-                        {notification.link && (
+                        {hasSafeLink && (
                           <div className="flex items-center gap-1 text-[10px] text-accent mt-2 font-medium opacity-0 group-hover:opacity-100 transition-opacity">
                             View details <ExternalLink className="w-3 h-3" />
                           </div>
                         )}
                         
-                        {!notification.isRead && !notification.link && (
+                        {!notification.isRead && !hasSafeLink && (
                            <button 
                              onClick={(e) => { e.stopPropagation(); handleMarkAsRead(notification._id); }}
                              className="text-[10px] text-zinc-500 light:text-muted hover:text-white light:hover:text-foreground transition-colors mt-2"
@@ -306,7 +330,8 @@ export const NotificationBell = () => {
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

@@ -4,6 +4,7 @@ import Notification from '@/models/Notification';
 import User from '@/models/User';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
+import { isSafeUrl } from '@/lib/security';
 
 // GET History of Announcements
 export async function GET() {
@@ -47,6 +48,20 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
+    let normalizedLink = '';
+    if (link !== undefined && link !== null) {
+      if (typeof link !== 'string') {
+        return NextResponse.json({ error: 'Invalid link URL' }, { status: 400 });
+      }
+      normalizedLink = link.trim();
+      if (
+        normalizedLink !== '' &&
+        (normalizedLink.startsWith('/\\') || !isSafeUrl(normalizedLink))
+      ) {
+        return NextResponse.json({ error: 'Invalid link URL' }, { status: 400 });
+      }
+    }
+
     await dbConnect();
 
     const recipient = recipientId === 'ALL' || !recipientId ? null : recipientId;
@@ -56,7 +71,7 @@ export async function POST(req: Request) {
       recipient,
       title,
       message,
-      link: link || ''
+      link: normalizedLink
     });
 
     return NextResponse.json({ 

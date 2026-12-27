@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import User from '@/models/User';
@@ -13,6 +14,9 @@ import { cleanupDeletedUserData } from '@/lib/userCleanup';
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+        return NextResponse.json({ error: 'Invalid user ID' }, { status: 400 });
+    }
     await dbConnect();
 
     // Fetch only safe public profile fields (exclude email, password, notification IDs, etc.)
@@ -78,6 +82,9 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     }
 
     const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+        return NextResponse.json({ error: 'Invalid user ID' }, { status: 400 });
+    }
 
     // Prevent self-deletion
     if (id === currentUserId) {
@@ -105,14 +112,14 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     
     // Super Admins can delete anyone (except themselves, handled above)
 
-    await Promise.all([
-      User.findByIdAndDelete(id),
-      cleanupDeletedUserData(id),
-    ]);
+    // Run cleanup FIRST so any transient failure leaves the user record intact and retryable
+    await cleanupDeletedUserData(id);
+    await User.findByIdAndDelete(id);
 
     return NextResponse.json({ message: 'User deleted successfully' });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    console.error('DELETE /api/users/[id] failed:', error);
+    return NextResponse.json({ error: 'Failed to delete user' }, { status: 500 });
   }
 }
 
@@ -130,6 +137,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       }
   
       const { id } = await params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+        return NextResponse.json({ error: 'Invalid user ID' }, { status: 400 });
+    }
       const body = await req.json();
       const { roles: newRoles, isPremium, isCourseRestricted } = body;
       
@@ -243,7 +253,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       }
   
       return NextResponse.json({ message: 'User updated successfully', user: updatedUser });
-    } catch (error: any) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch (error) {
+      console.error('PATCH /api/users/[id] failed:', error);
+      return NextResponse.json({ error: 'Failed to update user' }, { status: 500 });
     }
   }

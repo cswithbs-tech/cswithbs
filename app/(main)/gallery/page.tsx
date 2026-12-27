@@ -12,12 +12,17 @@ export const metadata: Metadata = {
 export const revalidate = 3600; // Edge-cache for 1 hour (revalidated on gallery edits)
 
 export default async function GalleryPage() {
-  await dbConnect();
-  
-  // Fetch active gallery items
-  const galleryItems = await Gallery.find({ isActive: true })
-    .sort({ order: 1, createdAt: -1 })
-    .lean();
+  const galleryItems =
+    process.env.SKIP_DB_STATIC_PARAMS === "true"
+      ? []
+      : await (async () => {
+          await dbConnect();
+
+          // Fetch active gallery items
+          return Gallery.find({ isActive: true })
+            .sort({ order: 1, createdAt: -1 })
+            .lean();
+        })();
 
   return (
     <div className="min-h-screen bg-[#050505] light:bg-background pt-32 pb-24 selection:bg-accent/30 selection:text-accent-foreground transition-colors">

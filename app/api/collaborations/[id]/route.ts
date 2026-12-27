@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
@@ -10,6 +11,9 @@ import { revalidatePath } from "next/cache";
 export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   try {
     const params = await props.params;
+    if (!mongoose.Types.ObjectId.isValid(params.id)) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
     await dbConnect();
     const collab = await Collaboration.findById(params.id).lean();
     if (!collab) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -32,6 +36,9 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
 export async function PUT(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   try {
     const params = await props.params;
+    if (!mongoose.Types.ObjectId.isValid(params.id)) {
+      return NextResponse.json({ error: "Invalid collaboration ID" }, { status: 400 });
+    }
     const session = await getServerSession(authOptions);
     if (!session || !session.user || !session.user.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -48,6 +55,9 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ id: strin
       "title", "slug", "type", "abstract", "image",
       "student", "coAuthors", "event", "mentor", "status", "isFeatured"
     ]);
+    if (body.status !== undefined && body.status !== "draft" && body.status !== "published") {
+      return NextResponse.json({ error: "Invalid status" }, { status: 400 });
+    }
     const updated = await Collaboration.findByIdAndUpdate(params.id, body, { new: true });
     
     if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -64,6 +74,9 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ id: strin
 export async function DELETE(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   try {
     const params = await props.params;
+    if (!mongoose.Types.ObjectId.isValid(params.id)) {
+      return NextResponse.json({ error: "Invalid collaboration ID" }, { status: 400 });
+    }
     const session = await getServerSession(authOptions);
     if (!session || !session.user || !session.user.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

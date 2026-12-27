@@ -57,17 +57,19 @@ export async function POST(request: Request) {
         await dbConnect();
         const subject = await Subject.create({ ...body, slug });
 
-        // Auto-broadcast a notification for the new course
-        try {
-            await Notification.create({
-                type: 'NEW_COURSE',
-                recipient: null, // Global
-                title: `New Course Added: ${subject.name}`,
-                message: subject.description || 'We just launched a brand new course! Check it out.',
-                link: `/notes` // Or /courses if you have a specific page for it
-            });
-        } catch (notifError) {
-            console.error("Failed to auto-broadcast subject notification:", notifError);
+        // Only broadcast a global notification when the subject is actually published
+        if (subject.status === 'published') {
+            try {
+                await Notification.create({
+                    type: 'NEW_COURSE',
+                    recipient: null, // Global
+                    title: `New Course Added: ${subject.name}`,
+                    message: subject.description || 'We just launched a brand new course! Check it out.',
+                    link: `/courses/${subject.slug}`,
+                });
+            } catch (notifError) {
+                console.error("Failed to auto-broadcast subject notification:", notifError);
+            }
         }
 
         revalidatePath('/courses');

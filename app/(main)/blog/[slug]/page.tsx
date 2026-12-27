@@ -16,6 +16,8 @@ import { SocialShare } from "@/app/components/blog/SocialShare";
 import { Metadata } from "next";
 import { getSiteSettings } from "@/lib/settings";
 import { DraftPostGate } from "./DraftPostGate";
+import { RestrictedPostGate } from "./RestrictedPostGate";
+import { isPostPaywalled } from "@/lib/post-access";
 
 export const revalidate = 3600;
 export const dynamicParams = true;
@@ -75,15 +77,17 @@ export async function generateMetadata({
   const image = post.ogImage || post.image;
   const canonical =
     post.canonicalUrl || `https://www.cswithbs.com/blog/${slug}`;
-  const robots: Metadata["robots"] = post.noindex
-    ? { index: false, follow: false }
-    : {
-        index: true,
-        follow: true,
-        "max-snippet": -1,
-        "max-image-preview": "large",
-        "max-video-preview": -1,
-      };
+  const isRestrictedContent = isPostPaywalled(post);
+  const robots: Metadata["robots"] =
+    post.noindex || isRestrictedContent
+      ? { index: false, follow: false }
+      : {
+          index: true,
+          follow: true,
+          "max-snippet": -1,
+          "max-image-preview": "large",
+          "max-video-preview": -1,
+        };
 
   return {
     title: title,
@@ -243,6 +247,8 @@ export default async function BlogPostPage({
     return <DraftPostGate postId={post._id.toString()} />;
   }
 
+  const isPaywalled = isPostPaywalled(post);
+
   const relatedPosts = await getRelatedPosts(post.category, post._id);
   const nextPost = await getNextPost(post.createdAt);
   const prevPost = await getPrevPost(post.createdAt);
@@ -373,10 +379,17 @@ export default async function BlogPostPage({
                 {post.excerpt}
               </p>
 
-              <ArticleContent
-                content={post.content}
-                contentJson={post.contentJson}
-              />
+              {isPaywalled ? (
+                <RestrictedPostGate
+                  postId={post._id.toString()}
+                  slug={slug}
+                />
+              ) : (
+                <ArticleContent
+                  content={post.content}
+                  contentJson={post.contentJson}
+                />
+              )}
 
               <div className="mt-32">
                 <AuthorBio 

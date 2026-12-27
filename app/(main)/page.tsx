@@ -11,6 +11,10 @@ import { ShowcaseCard } from "@/app/components/ui/ShowcaseCard";
 
 // Fetch notes for the study materials section
 async function getLandingData() {
+  if (process.env.SKIP_DB_STATIC_PARAMS === "true") {
+    return { latest: [], subjects: [], blogs: [], collaborations: [] };
+  }
+
   try {
     await dbConnect();
     const now = new Date();

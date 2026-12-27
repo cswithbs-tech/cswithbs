@@ -5,6 +5,9 @@ import Toast from '@/models/Toast';
 export const revalidate = 300; // Edge-cache active toasts for 5 minutes
 
 export async function GET() {
+  if (process.env.SKIP_DB_STATIC_PARAMS === 'true') {
+    return NextResponse.json([]);
+  }
   try {
     await dbConnect();
 

@@ -1,16 +1,17 @@
 import { NextResponse } from "next/server";
 import dbConnect from "@/lib/db";
 import Post from "@/models/Post";
-import { checkRateLimit, getClientIp } from "@/lib/security";
+import { getClientIp } from "@/lib/security";
+import { checkSharedRateLimit } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
   try {
     const ip = getClientIp(request);
-    const rl = checkRateLimit(`post-view:${ip}`, 30, 60 * 1000);
+    const rl = await checkSharedRateLimit(`post-view:${ip}`, 30, 60 * 1000);
     if (!rl.allowed) {
       return NextResponse.json(
         { error: "Rate limit exceeded" },
-        { status: 429 },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } },
       );
     }
 

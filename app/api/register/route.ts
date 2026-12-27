@@ -4,14 +4,15 @@ import User from "@/models/User";
 import bcrypt from "bcryptjs";
 import Setting from "@/models/Setting";
 import Notification from "@/models/Notification";
-import { checkRateLimit, getClientIp } from "@/lib/security";
+import { getClientIp } from "@/lib/security";
+import { checkSharedRateLimit } from "@/lib/rate-limit";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function POST(request: Request) {
   try {
     const ip = getClientIp(request);
-    const rl = checkRateLimit(`register:${ip}`, 10, 15 * 60 * 1000);
+    const rl = await checkSharedRateLimit(`register:${ip}`, 10, 15 * 60 * 1000);
     if (!rl.allowed) {
       return NextResponse.json(
         { error: "Too many registration attempts. Please try again later." },
@@ -68,6 +69,7 @@ export async function POST(request: Request) {
       email,
       password: hashedPassword,
       roles: ["USER"],
+      emailVerified: false,
     });
 
     try {

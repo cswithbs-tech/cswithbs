@@ -5,7 +5,17 @@ import Media from "@/models/Media";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { isStaff } from "@/lib/authz";
-import { checkRateLimit, isValidUploadMagicBytes } from "@/lib/security";
+import {
+  getClientIp,
+  isValidUploadMagicBytes,
+  PayloadTooLargeError,
+  readBodyWithinLimit,
+} from "@/lib/security";
+import { checkSharedRateLimit } from "@/lib/rate-limit";
+import {
+  computeContentHash,
+  validateDecodedImage,
+} from "@/lib/upload-validation";
 
 const ALLOWED_FOLDERS = new Set([
   "avatars",
@@ -41,14 +51,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const rl = checkRateLimit(`upload:${user.id}`, 30, 10 * 60 * 1000);
-    if (!rl.allowed) {
+    const ip = getClientIp(request);
+    const [userRl, ipRl] = await Promise.all([
+      checkSharedRateLimit(`upload:${user.id}`, 30, 10 * 60 * 1000),
+      checkSharedRateLimit(`upload-ip:${ip}`, 60, 10 * 60 * 1000),
+    ]);
+    if (!userRl.allowed || !ipRl.allowed) {
+      const retryAfter = Math.max(userRl.retryAfterSeconds, ipRl.retryAfterSeconds);
       return NextResponse.json(
         { error: "Too many uploads. Please wait a few minutes and try again." },
-        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } },
       );
     }
 
+    const contentType = request.headers.get("content-type") || "";
     const contentLengthHeader = request.headers.get("content-length");
     if (contentLengthHeader) {
       const contentLength = Number(contentLengthHeader);
@@ -60,7 +76,34 @@ export async function POST(request: Request) {
       }
     }
 
-    const formData = await request.formData();
+    // Stream-bounded read protects against chunked requests missing Content-Length
+    let rawBody: Uint8Array;
+    try {
+      rawBody = await readBodyWithinLimit(request, MAX_REQUEST_BYTES);
+    } catch (readErr) {
+      if (readErr instanceof PayloadTooLargeError) {
+        return NextResponse.json(
+          { error: "Upload request exceeds maximum allowed size (25 MB)." },
+          { status: 413 },
+        );
+      }
+      return NextResponse.json(
+        { error: "Failed to read upload request." },
+        { status: 400 },
+      );
+    }
+
+    let formData: FormData;
+    try {
+      formData = await new Response(Buffer.from(rawBody), {
+        headers: { "content-type": contentType },
+      }).formData();
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid multipart upload payload." },
+        { status: 400 },
+      );
+    }
     const file = formData.get("file");
     const rawFolder = String(formData.get("folder") || "general").trim();
 
@@ -122,13 +165,29 @@ export async function POST(request: Request) {
       );
     }
 
+    let verifiedImageMeta: { width: number; height: number; format: string } | null = null;
+    if (file.type !== "application/pdf") {
+      const decoded = await validateDecodedImage(buffer, file.type);
+      if (!decoded.ok) {
+        return NextResponse.json(
+          { error: decoded.reason },
+          { status: 400 },
+        );
+      }
+      verifiedImageMeta = {
+        width: decoded.width,
+        height: decoded.height,
+        format: decoded.format,
+      };
+    }
+
     const safeFilename = sanitizeFilename(file.name);
+    const contentHash = computeContentHash(buffer);
     await dbConnect();
 
-    // Scoped deduplication: only reuse existing files within the same user + folder
+    // Content-hash deduplication scoped to uploader + folder (never collides on filename+size)
     const existingMedia = await Media.findOne({
-      filename: safeFilename,
-      size: buffer.length,
+      contentHash,
       folder: folderName,
       uploadedBy: user.id,
     }).lean();
@@ -139,7 +198,7 @@ export async function POST(request: Request) {
         public_id: existingMedia.publicId,
         media_id: existingMedia._id,
         isExisting: true,
-        message: `File "${safeFilename}" is already in your Media Library. Reusing existing file.`,
+        message: `This exact file is already in your Media Library. Reusing existing file.`,
       });
     }
 
@@ -172,18 +231,54 @@ export async function POST(request: Request) {
 
     uploadedAsset = { publicId: result.public_id, resourceType };
 
-    const newMedia = await Media.create({
-      url: result.secure_url,
-      publicId: result.public_id,
-      filename: safeFilename,
-      format: result.format || (resourceType === "raw" ? "pdf" : ""),
-      size: result.bytes || buffer.length,
-      width: result.width,
-      height: result.height,
-      folder: folderName,
-      altText: "",
-      uploadedBy: user.id,
-    });
+    let newMedia;
+    try {
+      newMedia = await Media.create({
+        url: result.secure_url,
+        publicId: result.public_id,
+        filename: safeFilename,
+        format:
+          result.format ||
+          verifiedImageMeta?.format ||
+          (resourceType === "raw" ? "pdf" : ""),
+        size: result.bytes || buffer.length,
+        width: result.width ?? verifiedImageMeta?.width,
+        height: result.height ?? verifiedImageMeta?.height,
+        folder: folderName,
+        contentHash,
+        altText: "",
+        uploadedBy: user.id,
+      });
+    } catch (createErr: unknown) {
+      const mongoErr = createErr as { code?: number };
+      if (mongoErr?.code === 11000) {
+        // Concurrent identical upload won the unique index race: clean up redundant Cloudinary asset
+        try {
+          await cloudinary.uploader.destroy(uploadedAsset.publicId, {
+            resource_type: uploadedAsset.resourceType,
+          });
+        } catch (cleanupError) {
+          console.error("Failed to clean up duplicate Cloudinary upload:", cleanupError);
+        }
+        uploadedAsset = null;
+
+        const winner = await Media.findOne({
+          contentHash,
+          folder: folderName,
+          uploadedBy: user.id,
+        }).lean();
+        if (winner) {
+          return NextResponse.json({
+            url: winner.url,
+            public_id: winner.publicId,
+            media_id: winner._id,
+            isExisting: true,
+            message: "This exact file is already in your Media Library. Reusing existing file.",
+          });
+        }
+      }
+      throw createErr;
+    }
 
     uploadedAsset = null;
 

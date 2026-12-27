@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import User from '@/models/User';
@@ -14,7 +15,7 @@ export async function DELETE() {
 
     const user = session.user as { id?: string; roles?: string[] };
     const userId = user.id;
-    if (!userId) {
+    if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
       return NextResponse.json({ error: 'Invalid user session' }, { status: 400 });
     }
 
@@ -27,10 +28,12 @@ export async function DELETE() {
     }
 
     await dbConnect();
-    await Promise.all([
-      User.findByIdAndDelete(userId),
-      cleanupDeletedUserData(userId),
-    ]);
+    // Run cleanup FIRST so any transient failure leaves the user record intact and retryable
+    await cleanupDeletedUserData(userId);
+    const deleted = await User.findByIdAndDelete(userId);
+    if (!deleted) {
+      return NextResponse.json({ error: 'User not found' }, { status: 404 });
+    }
 
     return NextResponse.json({ message: 'Account deleted successfully' });
   } catch (error: unknown) {

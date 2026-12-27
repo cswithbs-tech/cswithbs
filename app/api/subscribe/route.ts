@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Subscriber from '@/models/Subscriber';
-import { checkRateLimit, getClientIp } from '@/lib/security';
+import { getClientIp } from '@/lib/security';
+import { checkSharedRateLimit } from '@/lib/rate-limit';
 
 export async function POST(req: Request) {
   try {
     const ip = getClientIp(req);
-    const rl = checkRateLimit(`subscribe:${ip}`, 10, 15 * 60 * 1000);
+    const rl = await checkSharedRateLimit(`subscribe:${ip}`, 10, 15 * 60 * 1000);
     if (!rl.allowed) {
       return NextResponse.json(
         { error: "Too many subscription requests. Please try again later." },

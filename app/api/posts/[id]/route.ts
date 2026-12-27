@@ -1,14 +1,20 @@
+import mongoose from 'mongoose';
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Post from '@/models/Post';
 import PostRevision from '@/models/PostRevision';
 import Notification from '@/models/Notification';
+import User from '@/models/User';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import { revalidatePath } from 'next/cache';
 import { pickAllowedFields } from '@/lib/security';
 import { isAdmin, isStaff } from '@/lib/authz';
-import { hasActiveProAccess } from '@/lib/pro-settings';
+import {
+    canReadRestrictedPost,
+    isPostPaywalled,
+    redactRestrictedPost,
+} from '@/lib/post-access';
 
 export async function GET(
     request: Request,
@@ -16,6 +22,10 @@ export async function GET(
 ) {
     try {
         const { id } = await params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return NextResponse.json({ error: "Post not found" }, { status: 404 });
+        }
+
         await dbConnect();
         
         const post = await Post.findById(id).lean();
@@ -28,36 +38,55 @@ export async function GET(
             post.scheduledPublishDate &&
             new Date(post.scheduledPublishDate) <= new Date();
         const isLive = post.status === "published" || isScheduledLive;
+        const isPaywalled = isPostPaywalled(post);
 
-        if (!isLive) {
+        if (!isLive || isPaywalled) {
             const session = await getServerSession(authOptions);
-            const user = session?.user as { id?: string; roles?: unknown; role?: unknown } | undefined;
-            const isAuthor = Boolean(user?.id && post.author?.toString() === user.id);
+            const sessionUser = session?.user as { id?: string } | undefined;
+            const dbUser =
+                sessionUser?.id && mongoose.Types.ObjectId.isValid(sessionUser.id)
+                    ? await User.findById(sessionUser.id)
+                          .select("roles isPremium premiumExpiryDate")
+                          .lean()
+                    : null;
 
-            if (!session || (!isStaff(user) && !isAuthor)) {
-                return NextResponse.json({ error: "Post not found" }, { status: 404 });
-            }
-        } else if (post.isRestricted && !post.isFreePreview) {
-            const session = await getServerSession(authOptions);
-            const user = session?.user as { id?: string; roles?: unknown; role?: unknown; isPremium?: boolean } | undefined;
-            const isAuthor = Boolean(user?.id && post.author?.toString() === user.id);
-            const canRead = Boolean(
-                session &&
-                (isStaff(user) || isAuthor || hasActiveProAccess({ isPremium: user?.isPremium, roles: Array.isArray(user?.roles) ? user.roles as string[] : [] }))
-            );
-            if (!canRead) {
-                return NextResponse.json({
-                    ...post,
-                    content: "",
-                    contentJson: null,
-                    isLocked: true,
+            const viewer = dbUser
+                ? {
+                      id: dbUser._id.toString(),
+                      roles: dbUser.roles,
+                      isPremium: dbUser.isPremium,
+                      premiumExpiryDate: dbUser.premiumExpiryDate,
+                  }
+                : null;
+
+            if (!isLive) {
+                const isAuthor = Boolean(viewer?.id && post.author?.toString() === viewer.id);
+                if (!viewer || (!isStaff(viewer) && !isAuthor)) {
+                    return NextResponse.json(
+                        { error: "Post not found" },
+                        { status: 404, headers: { "Cache-Control": "private, no-store" } }
+                    );
+                }
+                return NextResponse.json(post, {
+                    headers: { "Cache-Control": "private, no-store" },
                 });
             }
+
+            if (!canReadRestrictedPost(post, viewer)) {
+                return NextResponse.json(redactRestrictedPost(post), {
+                    headers: { "Cache-Control": "private, no-store" },
+                });
+            }
+
+            return NextResponse.json(post, {
+                headers: { "Cache-Control": "private, no-store" },
+            });
         }
 
         return NextResponse.json(post);
-    } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch (error) {
+        console.error("Failed to fetch post:", error);
+        return NextResponse.json({ error: "Failed to fetch post" }, { status: 500 });
     }
 }
 

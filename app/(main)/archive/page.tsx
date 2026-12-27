@@ -12,21 +12,26 @@ export const metadata: Metadata = {
 export const revalidate = 3600; // Cache for 1 hour, revalidate on demand
 
 export default async function ArchivePage() {
-  await dbConnect();
-  
-  const now = new Date();
-  const publishedFilter = {
-    $or: [
-      { status: "published" },
-      { status: "scheduled", scheduledPublishDate: { $lte: now } },
-    ],
-  };
+  const posts =
+    process.env.SKIP_DB_STATIC_PARAMS === "true"
+      ? []
+      : await (async () => {
+          await dbConnect();
 
-  // Fetch all published posts, sorted by newest first
-  const posts = await Post.find(publishedFilter)
-    .select("title slug createdAt scheduledPublishDate status readTime views")
-    .sort({ createdAt: -1 })
-    .lean();
+          const now = new Date();
+          const publishedFilter = {
+            $or: [
+              { status: "published" },
+              { status: "scheduled", scheduledPublishDate: { $lte: now } },
+            ],
+          };
+
+          // Fetch all published posts, sorted by newest first
+          return Post.find(publishedFilter)
+            .select("title slug createdAt scheduledPublishDate status readTime views")
+            .sort({ createdAt: -1 })
+            .lean();
+        })();
 
   // Group posts by Year
   const groupedPosts = posts.reduce((acc: any, post: any) => {

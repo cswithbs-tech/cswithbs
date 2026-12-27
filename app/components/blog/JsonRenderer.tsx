@@ -2,6 +2,7 @@
 
 import React, {
   useEffect,
+  useId,
   useRef,
   useState,
   createContext,
@@ -40,9 +41,176 @@ type RendererContextType = {
 const RendererContext = createContext<RendererContextType>({});
 
 /* --------------------------------------------------------------------------------
+ * HELPERS: Client-safe URL & Video Embed Validation
+ * -------------------------------------------------------------------------------- */
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+
+const ALLOWED_VIDEO_HOSTS = new Set([
+  "www.youtube.com",
+  "youtube.com",
+  "www.youtube-nocookie.com",
+  "youtu.be",
+  "player.vimeo.com",
+  "vimeo.com",
+]);
+
+const isSafeUrl = (url: unknown): boolean => {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed || CONTROL_CHARS_RE.test(trimmed)) return false;
+  if (
+    trimmed.startsWith("/") &&
+    !trimmed.startsWith("//") &&
+    !trimmed.startsWith("/\\")
+  ) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+};
+
+const getSafeLinkHref = (url: unknown): string | null => {
+  if (typeof url !== "string") return null;
+  const trimmed = url.trim();
+  if (!trimmed || CONTROL_CHARS_RE.test(trimmed)) return null;
+  if (trimmed.startsWith("#")) return trimmed;
+  if (isSafeUrl(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "mailto:") return trimmed;
+  } catch {
+    return null;
+  }
+  return null;
+};
+
+const getSafeImageSrc = (url: unknown): string | null => {
+  if (!isSafeUrl(url)) return null;
+  return (url as string).trim();
+};
+
+const getSafeVideoEmbedUrl = (rawSrc: unknown): string | null => {
+  if (typeof rawSrc !== "string") return null;
+  const trimmed = rawSrc.trim();
+  if (!trimmed || CONTROL_CHARS_RE.test(trimmed)) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== "https:") return null;
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_VIDEO_HOSTS.has(host)) return null;
+
+  if (host === "youtu.be") {
+    const id = parsed.pathname.slice(1).split("/")[0];
+    if (!id || !/^[a-zA-Z0-9_-]{6,20}$/.test(id)) return null;
+    const params = new URLSearchParams();
+    const t = parsed.searchParams.get("t") || parsed.searchParams.get("start");
+    if (t && /^\d+s?$/.test(t)) params.set("start", t.replace(/s$/, ""));
+    const qs = params.toString();
+    return `https://www.youtube-nocookie.com/embed/${id}${qs ? `?${qs}` : ""}`;
+  }
+
+  if (
+    host === "www.youtube.com" ||
+    host === "youtube.com" ||
+    host === "www.youtube-nocookie.com"
+  ) {
+    if (parsed.pathname === "/watch") {
+      const id = parsed.searchParams.get("v");
+      if (!id || !/^[a-zA-Z0-9_-]{6,20}$/.test(id)) return null;
+      const params = new URLSearchParams();
+      const start =
+        parsed.searchParams.get("start") || parsed.searchParams.get("t");
+      if (start && /^\d+s?$/.test(start)) {
+        params.set("start", start.replace(/s$/, ""));
+      }
+      const list = parsed.searchParams.get("list");
+      if (list && /^[a-zA-Z0-9_-]+$/.test(list)) params.set("list", list);
+      const qs = params.toString();
+      return `https://www.youtube-nocookie.com/embed/${id}${qs ? `?${qs}` : ""}`;
+    }
+
+    if (
+      parsed.pathname.startsWith("/embed/") ||
+      parsed.pathname.startsWith("/shorts/")
+    ) {
+      const prefix = parsed.pathname.startsWith("/embed/")
+        ? "/embed/"
+        : "/shorts/";
+      const id = parsed.pathname.slice(prefix.length).split("/")[0];
+      if (!id || !/^[a-zA-Z0-9_-]{6,20}$/.test(id)) return null;
+      const params = new URLSearchParams();
+      const start = parsed.searchParams.get("start");
+      if (start && /^\d+s?$/.test(start)) {
+        params.set("start", start.replace(/s$/, ""));
+      }
+      const list = parsed.searchParams.get("list");
+      if (list && /^[a-zA-Z0-9_-]+$/.test(list)) params.set("list", list);
+      const rel = parsed.searchParams.get("rel");
+      if (rel === "0" || rel === "1") params.set("rel", rel);
+      const qs = params.toString();
+      const embedHost =
+        host === "www.youtube-nocookie.com"
+          ? "www.youtube-nocookie.com"
+          : "www.youtube.com";
+      return `https://${embedHost}/embed/${id}${qs ? `?${qs}` : ""}`;
+    }
+
+    return null;
+  }
+
+  if (host === "player.vimeo.com") {
+    const match = parsed.pathname.match(/^\/video\/(\d+)$/);
+    if (!match) return null;
+    const h = parsed.searchParams.get("h");
+    const params = new URLSearchParams();
+    if (h && /^[a-zA-Z0-9]+$/.test(h)) params.set("h", h);
+    const qs = params.toString();
+    return `https://player.vimeo.com/video/${match[1]}${qs ? `?${qs}` : ""}`;
+  }
+
+  if (host === "vimeo.com") {
+    const match = parsed.pathname.match(/^\/(\d+)(?:\/([a-zA-Z0-9]+))?\/?$/);
+    if (!match) return null;
+    const h = match[2] || parsed.searchParams.get("h");
+    const params = new URLSearchParams();
+    if (h && /^[a-zA-Z0-9]+$/.test(h)) params.set("h", h);
+    const qs = params.toString();
+    return `https://player.vimeo.com/video/${match[1]}${qs ? `?${qs}` : ""}`;
+  }
+
+  return null;
+};
+
+let mermaidInitialized = false;
+
+const ensureMermaidInitialized = () => {
+  if (mermaidInitialized || typeof window === "undefined") return;
+  const m = (mermaid as any).default || mermaid;
+  if (typeof m.initialize === "function") {
+    m.initialize({
+      startOnLoad: false,
+      theme: "dark",
+      securityLevel: "strict",
+      fontFamily: "Inter, system-ui, sans-serif",
+    });
+    mermaidInitialized = true;
+  }
+};
+
+/* --------------------------------------------------------------------------------
  * HELPER: Render Marks (Bold, Italic, Link, etc.)
  * -------------------------------------------------------------------------------- */
-const renderTextWithMarks = (node: JSONContent) => {
+const renderTextWithMarks = (node: JSONContent, key: React.Key) => {
   if (!node.text) return null;
 
   let element: React.ReactNode = node.text;
@@ -67,22 +235,22 @@ const renderTextWithMarks = (node: JSONContent) => {
           // Output semantic code tag. Prose styles handle the look.
           element = <code>{element}</code>;
           break;
-        case "link":
+        case "link": {
+          const safeHref = getSafeLinkHref(mark.attrs?.href);
+          if (!safeHref) break;
           // Uses Next.js Link for optimized routing, but relies on Prose for styling
+          const isBlank = mark.attrs?.target === "_blank";
           element = (
             <Link
-              href={mark.attrs?.href || "#"}
-              target={mark.attrs?.target}
-              rel={
-                mark.attrs?.target === "_blank"
-                  ? "noopener noreferrer"
-                  : undefined
-              }
+              href={safeHref}
+              target={isBlank ? "_blank" : undefined}
+              rel={isBlank ? "noopener noreferrer" : undefined}
             >
               {element}
             </Link>
           );
           break;
+        }
         case "highlight":
           element = <mark>{element}</mark>;
           break;
@@ -102,7 +270,7 @@ const renderTextWithMarks = (node: JSONContent) => {
     });
   }
 
-  return <React.Fragment key={Math.random()}>{element}</React.Fragment>;
+  return <React.Fragment key={key}>{element}</React.Fragment>;
 };
 
 /* --------------------------------------------------------------------------------
@@ -110,23 +278,31 @@ const renderTextWithMarks = (node: JSONContent) => {
  * -------------------------------------------------------------------------------- */
 const MermaidBlock = ({ code }: { code: string }) => {
   const [svg, setSvg] = useState<string>("");
+  const reactId = useId();
+  const renderCountRef = useRef(0);
 
   useEffect(() => {
+    let cancelled = false;
     const renderChart = async () => {
       try {
+        ensureMermaidInitialized();
         const m = (mermaid as any).default || mermaid;
-        // Unique ID for each diagram
-        const id = `mermaid-${Math.random().toString(36).substr(2, 9)}`;
+        renderCountRef.current += 1;
+        const safeReactId = reactId.replace(/[^a-zA-Z0-9_-]/g, "");
+        const id = `mermaid-${safeReactId}-${renderCountRef.current}`;
         if (typeof m.render === "function") {
           const { svg } = await m.render(id, code);
-          setSvg(svg);
+          if (!cancelled) setSvg(svg);
         }
       } catch (e) {
         console.error("Mermaid render error", e);
       }
     };
     renderChart();
-  }, [code]);
+    return () => {
+      cancelled = true;
+    };
+  }, [code, reactId]);
 
   if (!svg)
     return (
@@ -236,32 +412,49 @@ export const JsonRenderer = ({
   return (
     <RendererContext.Provider value={{ onImageClick }}>
       {nodes.map((node, index) => (
-        <NodeRenderer key={index} node={node} />
+        <NodeRenderer key={`node-${index}`} node={node} path={`node-${index}`} />
       ))}
     </RendererContext.Provider>
   );
 };
 
-const NodeRenderer = ({ node }: { node: JSONContent }) => {
+const NodeRenderer = ({
+  node,
+  path,
+}: {
+  node: JSONContent;
+  path: string;
+}) => {
+  const { onImageClick } = useContext(RendererContext);
+
   switch (node.type) {
     case "doc":
-      return <JsonRenderer content={node.content || []} />;
+      return (
+        <JsonRenderer
+          content={node.content || []}
+          onImageClick={onImageClick}
+        />
+      );
 
     case "paragraph":
       return (
         <p className={sanitizeClass(node.attrs?.class)}>
           {node.content?.map((c, i) =>
             c.type === "text" ? (
-              renderTextWithMarks(c)
+              renderTextWithMarks(c, `${path}-${i}`)
             ) : (
-              <NodeRenderer key={i} node={c} />
+              <NodeRenderer key={`${path}-${i}`} node={c} path={`${path}-${i}`} />
             ),
           )}
         </p>
       );
 
-    case "heading":
-      const level = node.attrs?.level || 1;
+    case "heading": {
+      const rawLevel = Number(node.attrs?.level);
+      const level =
+        Number.isInteger(rawLevel) && rawLevel >= 1 && rawLevel <= 6
+          ? rawLevel
+          : 1;
       const Tag = `h${level}` as React.ElementType;
       const textContent = node.content?.map((c) => c.text).join(" ") || "";
       const slug = textContent.toLowerCase().replace(/[^\w]+/g, "-");
@@ -271,9 +464,9 @@ const NodeRenderer = ({ node }: { node: JSONContent }) => {
         <Tag id={slug} className="group flex items-center">
           {node.content?.map((c, i) =>
             c.type === "text" ? (
-              renderTextWithMarks(c)
+              renderTextWithMarks(c, `${path}-${i}`)
             ) : (
-              <NodeRenderer key={i} node={c} />
+              <NodeRenderer key={`${path}-${i}`} node={c} path={`${path}-${i}`} />
             ),
           )}
           <a
@@ -285,10 +478,12 @@ const NodeRenderer = ({ node }: { node: JSONContent }) => {
           </a>
         </Tag>
       );
+    }
 
-    case "image":
-      // eslint-disable-next-line react-hooks/rules-of-hooks
-      const { onImageClick } = useContext(RendererContext);
+    case "image": {
+      const safeSrc = getSafeImageSrc(node.attrs?.src);
+      if (!safeSrc) return null;
+
       const { width, height, textAlign } = node.attrs || {};
 
       // Calculate alignment styles for the FIGURE container
@@ -310,10 +505,10 @@ const NodeRenderer = ({ node }: { node: JSONContent }) => {
       return (
         <figure style={figureStyle}>
           <img
-            src={node.attrs?.src}
+            src={safeSrc}
             alt={node.attrs?.alt || ""}
             title={node.attrs?.title}
-            onClick={() => onImageClick?.(node.attrs?.src)}
+            onClick={() => onImageClick?.(safeSrc)}
             style={imgStyle}
             className={onImageClick ? "cursor-zoom-in" : ""}
           />
@@ -324,6 +519,7 @@ const NodeRenderer = ({ node }: { node: JSONContent }) => {
           )}
         </figure>
       );
+    }
 
     case "codeBlock":
       const language = node.attrs?.language || "text";
@@ -335,7 +531,7 @@ const NodeRenderer = ({ node }: { node: JSONContent }) => {
       return (
         <blockquote className={sanitizeClass(node.attrs?.class)}>
           {node.content?.map((c, i) => (
-            <NodeRenderer key={i} node={c} />
+            <NodeRenderer key={`${path}-${i}`} node={c} path={`${path}-${i}`} />
           ))}
         </blockquote>
       );
@@ -344,7 +540,7 @@ const NodeRenderer = ({ node }: { node: JSONContent }) => {
       return (
         <ul className={sanitizeClass(node.attrs?.class)}>
           {node.content?.map((c, i) => (
-            <NodeRenderer key={i} node={c} />
+            <NodeRenderer key={`${path}-${i}`} node={c} path={`${path}-${i}`} />
           ))}
         </ul>
       );
@@ -353,7 +549,7 @@ const NodeRenderer = ({ node }: { node: JSONContent }) => {
       return (
         <ol className={sanitizeClass(node.attrs?.class)}>
           {node.content?.map((c, i) => (
-            <NodeRenderer key={i} node={c} />
+            <NodeRenderer key={`${path}-${i}`} node={c} path={`${path}-${i}`} />
           ))}
         </ol>
       );
@@ -362,7 +558,7 @@ const NodeRenderer = ({ node }: { node: JSONContent }) => {
       return (
         <li>
           {node.content?.map((c, i) => (
-            <NodeRenderer key={i} node={c} />
+            <NodeRenderer key={`${path}-${i}`} node={c} path={`${path}-${i}`} />
           ))}
         </li>
       );
@@ -370,17 +566,22 @@ const NodeRenderer = ({ node }: { node: JSONContent }) => {
     case "horizontalRule":
       return <hr />;
 
-    case "youtube":
+    case "youtube": {
+      const safeEmbedSrc = getSafeVideoEmbedUrl(node.attrs?.src);
+      if (!safeEmbedSrc) return null;
       return (
         <div className="relative aspect-video my-10 rounded-xl overflow-hidden shadow-xl border border-white/10 bg-black">
           <iframe
-            src={node.attrs?.src}
+            src={safeEmbedSrc}
             className="absolute inset-0 w-full h-full"
             allowFullScreen
-            title="YouTube video"
+            loading="lazy"
+            referrerPolicy="strict-origin-when-cross-origin"
+            title="Video embed"
           />
         </div>
       );
+    }
 
     case "mathEquation":
       return <MathBlock node={node} />;
@@ -398,7 +599,7 @@ const NodeRenderer = ({ node }: { node: JSONContent }) => {
           <table className="w-auto text-left border-collapse border border-white/10 rounded-lg shadow-sm">
             <tbody>
               {node.content?.map((c, i) => (
-                <NodeRenderer key={i} node={c} />
+                <NodeRenderer key={`${path}-${i}`} node={c} path={`${path}-${i}`} />
               ))}
             </tbody>
           </table>
@@ -409,7 +610,7 @@ const NodeRenderer = ({ node }: { node: JSONContent }) => {
       return (
         <tr>
           {node.content?.map((c, i) => (
-            <NodeRenderer key={i} node={c} />
+            <NodeRenderer key={`${path}-${i}`} node={c} path={`${path}-${i}`} />
           ))}
         </tr>
       );
@@ -418,7 +619,7 @@ const NodeRenderer = ({ node }: { node: JSONContent }) => {
       return (
         <th>
           {node.content?.map((c, i) => (
-            <NodeRenderer key={i} node={c} />
+            <NodeRenderer key={`${path}-${i}`} node={c} path={`${path}-${i}`} />
           ))}
         </th>
       );
@@ -427,13 +628,13 @@ const NodeRenderer = ({ node }: { node: JSONContent }) => {
       return (
         <td>
           {node.content?.map((c, i) => (
-            <NodeRenderer key={i} node={c} />
+            <NodeRenderer key={`${path}-${i}`} node={c} path={`${path}-${i}`} />
           ))}
         </td>
       );
 
     case "text":
-      return renderTextWithMarks(node);
+      return renderTextWithMarks(node, path);
 
     default:
       console.warn("Unknown node type:", node.type);

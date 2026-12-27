@@ -83,19 +83,22 @@ const PUBLICATIONS = [
 ];
 
 export default async function ResearchPage() {
-  await dbConnect();
-  let collaborations = await Collaboration.find({ status: "published", isFeatured: true })
-    .sort({ createdAt: -1 })
-    .limit(4)
-    .populate("student", "name")
-    .lean();
-    
-  if (collaborations.length === 0) {
-    collaborations = await Collaboration.find({ status: "published" })
+  let collaborations: Array<Record<string, unknown>> = [];
+  if (process.env.SKIP_DB_STATIC_PARAMS !== "true") {
+    await dbConnect();
+    collaborations = await Collaboration.find({ status: "published", isFeatured: true })
       .sort({ createdAt: -1 })
       .limit(4)
       .populate("student", "name")
       .lean();
+
+    if (collaborations.length === 0) {
+      collaborations = await Collaboration.find({ status: "published" })
+        .sort({ createdAt: -1 })
+        .limit(4)
+        .populate("student", "name")
+        .lean();
+    }
   }
 
   return (

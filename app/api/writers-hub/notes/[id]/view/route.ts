@@ -2,7 +2,8 @@ import mongoose from "mongoose";
 import { NextResponse } from "next/server";
 import dbConnect from "@/lib/db";
 import Note from "@/models/Note";
-import { checkRateLimit, getClientIp } from "@/lib/security";
+import { getClientIp } from "@/lib/security";
+import { checkSharedRateLimit } from "@/lib/rate-limit";
 
 export async function POST(
   request: Request,
@@ -10,9 +11,12 @@ export async function POST(
 ) {
   try {
     const ip = getClientIp(request);
-    const rl = checkRateLimit(`note-view:${ip}`, 30, 60 * 1000);
+    const rl = await checkSharedRateLimit(`note-view:${ip}`, 30, 60 * 1000);
     if (!rl.allowed) {
-      return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
+      return NextResponse.json(
+        { error: "Rate limit exceeded" },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } },
+      );
     }
 
     const { id } = await params;
