@@ -135,7 +135,7 @@ export async function POST(request: Request) {
       Visitor.findOneAndUpdate(
         { visitorId: effectiveVisitorId },
         updates,
-        { upsert: true, new: true, setDefaultsOnInsert: true }
+        { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
       ),
       PageView.create({
         visitorId: effectiveVisitorId,

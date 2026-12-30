@@ -36,7 +36,7 @@ export async function POST(
         ],
       },
       { $inc: { views: 1 } },
-      { new: true, projection: { views: 1 } },
+      { returnDocument: "after", projection: { views: 1 } },
     ).lean();
 
     if (!note) {

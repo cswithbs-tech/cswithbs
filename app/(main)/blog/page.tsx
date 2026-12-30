@@ -1,4 +1,5 @@
 import { Container } from "@/app/components/ui/Container";
+import { unstable_cache } from "next/cache";
 import { BlogControls } from "@/app/components/blog/BlogControls";
 import { Pagination } from "@/app/components/ui/Pagination";
 import BlogErrorNotifier from "@/app/components/blog/BlogErrorNotifier";
@@ -210,7 +211,12 @@ async function getBlogData(searchParams: {
         slug: p.slug,
         categoryName: p.category?.name || "Topic",
       })),
-      latestBreaking,
+      latestBreaking: latestBreaking
+        ? {
+            ...(latestBreaking as any),
+            _id: (latestBreaking as any)._id?.toString?.() ?? String((latestBreaking as any)._id),
+          }
+        : null,
       categoriesForClient,
       isFiltering,
       totalPages,
@@ -237,6 +243,19 @@ async function getBlogData(searchParams: {
 const HERO_IMAGE_URL =
   "https://images.unsplash.com/photo-1451187580459-43490279c0fa?q=80&w=2072&auto=format&fit=crop";
 
+const getCachedBlogData = unstable_cache(
+  async (
+    lang: string,
+    genre: string,
+    category: string,
+    sort: string,
+    page: string,
+    author: string,
+  ) => getBlogData({ lang, genre, category, sort, page, author }),
+  ["blog-list-data"],
+  { revalidate: 300, tags: ["blog-list"] },
+);
+
 export default async function BlogPage(props: {
   searchParams: Promise<{
     q?: string;
@@ -249,6 +268,7 @@ export default async function BlogPage(props: {
   }>;
 }) {
   const searchParams = await props.searchParams;
+  const hasSearchQuery = Boolean(searchParams.q && searchParams.q.trim().length > 0);
   const {
     feedPosts,
     trendingPosts,
@@ -259,7 +279,16 @@ export default async function BlogPage(props: {
     currentPage,
     filterLabel,
     error,
-  } = await getBlogData(searchParams);
+  } = hasSearchQuery
+    ? await getBlogData(searchParams)
+    : await getCachedBlogData(
+        searchParams.lang || "All",
+        searchParams.genre || "All",
+        searchParams.category || "All",
+        searchParams.sort || "newest",
+        searchParams.page || "1",
+        searchParams.author || "",
+      );
 
   // Logic to get some tags/categories for the sidebar cloud - use real ACTIVE categories
   const popularTags = categoriesForClient

@@ -43,7 +43,7 @@ export async function PATCH(
     }
 
     await dbConnect();
-    const updatedToast = await Toast.findByIdAndUpdate(id, data, { new: true });
+    const updatedToast = await Toast.findByIdAndUpdate(id, data, { returnDocument: "after" });
     if (!updatedToast) {
       return NextResponse.json({ error: "Toast not found" }, { status: 404 });
     }

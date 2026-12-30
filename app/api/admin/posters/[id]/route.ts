@@ -52,7 +52,7 @@ export async function PATCH(
     }
 
     await dbConnect();
-    const updatedPoster = await Poster.findByIdAndUpdate(id, data, { new: true });
+    const updatedPoster = await Poster.findByIdAndUpdate(id, data, { returnDocument: "after" });
     if (!updatedPoster) {
       return NextResponse.json({ error: "Poster not found" }, { status: 404 });
     }
