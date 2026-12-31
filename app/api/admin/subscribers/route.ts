@@ -106,7 +106,22 @@ export async function GET(request: Request) {
           consentStatus: { $in: ["double_opt_in", "explicit"] },
         });
       } else if (status === "legacy_unverified") {
-        andConditions.push({ consentStatus: "legacy_unverified" });
+        andConditions.push({
+          $or: [
+            { consentStatus: "legacy_unverified" },
+            {
+              status: { $exists: false },
+              active: { $ne: false },
+            },
+          ],
+        });
+      } else if (status === "unsubscribed") {
+        andConditions.push({
+          $or: [
+            { status: "unsubscribed" },
+            { status: { $exists: false }, active: false },
+          ],
+        });
       } else if (status === "inactive") {
         andConditions.push({
           $or: [
@@ -115,7 +130,7 @@ export async function GET(request: Request) {
           ],
         });
       } else if (
-        ["pending", "unsubscribed", "bounced", "complained", "suppressed"].includes(status)
+        ["pending", "bounced", "complained", "suppressed"].includes(status)
       ) {
         andConditions.push({ status });
       }
@@ -171,7 +186,10 @@ export async function GET(request: Request) {
       }),
       Subscriber.countDocuments({
         ...baseAdminExclusion,
-        status: "unsubscribed",
+        $or: [
+          { status: "unsubscribed" },
+          { status: { $exists: false }, active: false },
+        ],
       }),
       Subscriber.countDocuments({
         ...baseAdminExclusion,
@@ -179,7 +197,10 @@ export async function GET(request: Request) {
       }),
       Subscriber.countDocuments({
         ...baseAdminExclusion,
-        consentStatus: "legacy_unverified",
+        $or: [
+          { consentStatus: "legacy_unverified" },
+          { status: { $exists: false }, active: { $ne: false } },
+        ],
       }),
       User.countDocuments({}),
     ]);
