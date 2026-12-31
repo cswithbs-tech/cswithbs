@@ -544,4 +544,113 @@ export const EMAIL_PRESET_TEMPLATES: EmailPresetTemplate[] = [
   <p style="margin: 2px 0 0 0; font-size: 13px; color: #64748b;">CSwithBS &bull; Midnapore City College</p>
 </div>`,
   },
+
+  // =========================================================================
+  // TYPE 4: ACADEMIC LESSON, RESEARCH SPOTLIGHT & SEASONAL GREETINGS
+  // =========================================================================
+  {
+    id: "academic-lesson",
+    title: "Academic Lesson Deep-Dive",
+    badge: "Lesson",
+    description: "Structured lesson breakdown with concept overview, worked example, and quick self-check.",
+    defaultSubject: "Lesson Spotlight: [Topic Name] — CSwithBS",
+    content: `<p>Dear {{name}},</p>
+
+<h2 style="margin: 4px 0 10px 0; font-size: 21px; color: #0f172a; font-weight: 800; line-height: 1.35;">
+  Lesson Spotlight: [Concept / Topic Name]
+</h2>
+
+<p style="color: #334155; font-size: 15px; line-height: 1.7; margin: 0 0 18px 0;">
+  Today we are breaking down an essential concept from <strong>[Course Name]</strong> that frequently appears in semester exams and technical interviews.
+</p>
+
+<div style="background-color: #f0f9ff; border: 1px solid #bae6fd; border-radius: 12px; padding: 16px 18px; margin-bottom: 14px;">
+  <p style="margin: 0 0 4px 0; font-size: 14px; font-weight: 700; color: #0369a1;">Key Idea</p>
+  <p style="margin: 0; color: #334155; font-size: 13.5px; line-height: 1.6;">[Summarize the core idea in 2-3 clear sentences.]</p>
+</div>
+
+<div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 18px; margin-bottom: 18px;">
+  <p style="margin: 0 0 6px 0; font-size: 14px; font-weight: 700; color: #0f172a;">Quick Worked Example</p>
+  <p style="margin: 0; color: #475569; font-size: 13.5px; line-height: 1.6;">[Add a compact example, pseudocode trace, or exam problem here.]</p>
+</div>
+
+<p style="text-align: center; margin: 24px 0;">
+  <a href="https://www.cswithbs.com/courses" target="_blank" rel="noopener noreferrer" style="display: inline-block; background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: #ffffff; font-weight: 600; font-size: 14px; padding: 13px 30px; border-radius: 8px; text-decoration: none;">
+    Open Full Lesson &rarr;
+  </a>
+</p>`,
+  },
+  {
+    id: "research-spotlight",
+    title: "Research Spotlight",
+    badge: "Research",
+    description: "Highlight a peer-reviewed paper, AI/ML study, or collaborative research insight.",
+    defaultSubject: "Research Spotlight: [Paper / Topic Title] — CSwithBS",
+    content: `<p>Dear {{name}},</p>
+
+<h2 style="margin: 4px 0 10px 0; font-size: 21px; color: #0f172a; font-weight: 800; line-height: 1.35;">
+  Research Spotlight: [Paper or Study Title]
+</h2>
+
+<p style="color: #334155; font-size: 15px; line-height: 1.7; margin: 0 0 18px 0;">
+  Here is a concise look at recent research work and practical takeaways for students exploring AI, Machine Learning, and Computer Science.
+</p>
+
+<div style="background-color: #faf5ff; border: 1px solid #e9d5ff; border-radius: 12px; padding: 16px 18px; margin-bottom: 14px;">
+  <p style="margin: 0 0 4px 0; font-size: 14px; font-weight: 700; color: #6d28d9;">Problem &amp; Approach</p>
+  <p style="margin: 0; color: #334155; font-size: 13.5px; line-height: 1.6;">[Briefly explain what problem the study solves and the method used.]</p>
+</div>
+
+<div style="background-color: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 16px 18px; margin-bottom: 18px;">
+  <p style="margin: 0 0 4px 0; font-size: 14px; font-weight: 700; color: #047857;">Why It Matters</p>
+  <p style="margin: 0; color: #334155; font-size: 13.5px; line-height: 1.6;">[Highlight the main result and real-world impact.]</p>
+</div>
+
+<p style="text-align: center; margin: 24px 0;">
+  <a href="https://www.cswithbs.com/research" target="_blank" rel="noopener noreferrer" style="display: inline-block; background: linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%); color: #ffffff; font-weight: 600; font-size: 14px; padding: 13px 30px; border-radius: 8px; text-decoration: none;">
+    Explore Research Notes &rarr;
+  </a>
+</p>`,
+  },
+  {
+    id: "seasonal-greeting",
+    title: "Seasonal / New Year Greeting",
+    badge: "Seasonal",
+    description: "Warm New Year or festive greeting from CSwithBS with reflections and goals for learners.",
+    defaultSubject: "Happy New Year from CSwithBS! Wishing You Growth & Success",
+    content: `<p>Dear {{name}},</p>
+
+<h2 style="margin: 4px 0 10px 0; font-size: 22px; color: #0f172a; font-weight: 800; line-height: 1.35;">
+  Wishing You a Wonderful New Year!
+</h2>
+
+<p style="color: #334155; font-size: 15px; line-height: 1.7; margin: 0 0 16px 0;">
+  As we step into a new year, we want to thank you sincerely for being part of the <strong>CSwithBS</strong> learning community. Your curiosity and commitment to mastering Computer Science inspire every note and article we publish.
+</p>
+
+<div style="background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 12px; padding: 18px 20px; margin: 20px 0;">
+  <p style="margin: 0 0 6px 0; font-size: 14.5px; font-weight: 700; color: #92400e;">What&rsquo;s Ahead on CSwithBS</p>
+  <ul style="margin: 0; padding-left: 18px; color: #78350f; font-size: 13.5px; line-height: 1.7;">
+    <li>New structured course chapters and revision resources</li>
+    <li>In-depth technical articles and research breakdowns</li>
+    <li>Practical exam preparation and problem-solving guides</li>
+  </ul>
+</div>
+
+<p style="color: #334155; font-size: 14.5px; line-height: 1.65; margin: 0 0 22px 0;">
+  May this year bring you clarity, confidence, strong fundamentals, and success in every exam and project you take on.
+</p>
+
+<p style="text-align: center; margin: 24px 0;">
+  <a href="https://www.cswithbs.com/courses" target="_blank" rel="noopener noreferrer" style="display: inline-block; background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: #ffffff; font-weight: 600; font-size: 14px; padding: 13px 30px; border-radius: 8px; text-decoration: none;">
+    Continue Learning &rarr;
+  </a>
+</p>
+
+<div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #e2e8f0;">
+  <p style="margin: 0 0 4px 0; font-size: 14px; color: #475569;">Warm regards,</p>
+  <p style="margin: 0; font-size: 15px; font-weight: 700; color: #0f172a;">Prof. Buddhadev Sasmal</p>
+  <p style="margin: 2px 0 0 0; font-size: 13px; color: #64748b;">CSwithBS &mdash; Learn. Explore. Grow.</p>
+</div>`,
+  },
 ];

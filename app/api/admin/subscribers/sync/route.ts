@@ -1,120 +1,111 @@
-import { NextResponse } from 'next/server';
-import dbConnect from '@/lib/db';
-import User from '@/models/User';
-import Subscriber from '@/models/Subscriber';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/app/api/auth/[...nextauth]/route';
+import { NextResponse } from "next/server";
+import dbConnect from "@/lib/db";
+import User from "@/models/User";
+import Subscriber from "@/models/Subscriber";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { isAdmin } from "@/lib/authz";
+import { normalizeEmail } from "@/lib/newsletter-config";
 
-export const dynamic = 'force-dynamic';
+export const dynamic = "force-dynamic";
+
+async function buildReadOnlyAudit() {
+  const session = await getServerSession(authOptions);
+  if (!session || !isAdmin(session.user as { roles?: unknown; role?: unknown })) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
+  }
+
+  await dbConnect();
+
+  // Read-only audit: NEVER inserts registered users as active subscribers
+  const [adminUsers, nonAdminUsers, subscribers] = await Promise.all([
+    User.find({ roles: { $in: ["ADMIN", "SUPER_ADMIN", "admin", "super_admin"] } }, "email").lean(),
+    User.find({ roles: { $nin: ["ADMIN", "SUPER_ADMIN", "admin", "super_admin"] } }, "email").lean(),
+    Subscriber.find({}, "email active status consentStatus suppressionReason source").lean(),
+  ]);
+
+  const adminEmails = new Set(
+    adminUsers.map((u) => normalizeEmail((u as { email?: string }).email)).filter(Boolean),
+  );
+  const studentEmails = new Set(
+    nonAdminUsers.map((u) => normalizeEmail((u as { email?: string }).email)).filter(Boolean),
+  );
+
+  const counts = {
+    totalSubscribers: subscribers.length,
+    confirmed: 0,
+    pending: 0,
+    legacyUnverified: 0,
+    unsubscribed: 0,
+    bounced: 0,
+    complained: 0,
+    suppressed: 0,
+    adminRecordsPresent: 0,
+    registeredUserOverlap: 0,
+    registeredUserImports: 0,
+  };
+
+  const subscriberEmails = new Set<string>();
+  for (const s of subscribers) {
+    const x = s as {
+      email?: string;
+      active?: boolean;
+      status?: string;
+      consentStatus?: string;
+      source?: string;
+    };
+    const email = normalizeEmail(x.email);
+    if (!email) continue;
+    subscriberEmails.add(email);
+
+    if (adminEmails.has(email)) counts.adminRecordsPresent += 1;
+    if (studentEmails.has(email)) counts.registeredUserOverlap += 1;
+    if (x.source === "registered-user") counts.registeredUserImports += 1;
+
+    const st = String(x.status || "").toLowerCase();
+    const cs = String(x.consentStatus || "").toLowerCase();
+    if (st === "complained") counts.complained += 1;
+    else if (st === "bounced") counts.bounced += 1;
+    else if (st === "suppressed") counts.suppressed += 1;
+    else if (st === "unsubscribed" || x.active === false) counts.unsubscribed += 1;
+    else if (cs === "legacy_unverified") counts.legacyUnverified += 1;
+    else if (st === "confirmed" && (cs === "double_opt_in" || cs === "explicit")) counts.confirmed += 1;
+    else counts.pending += 1;
+  }
+
+  let registeredNotInSubscribers = 0;
+  for (const email of studentEmails) {
+    if (!subscriberEmails.has(email)) registeredNotInSubscribers += 1;
+  }
+
+  return NextResponse.json({
+    success: true,
+    readOnly: true,
+    addedCount: 0,
+    totalRegisteredUsers: adminUsers.length + nonAdminUsers.length,
+    adminCount: adminEmails.size,
+    studentUsersCount: studentEmails.size,
+    registeredNotInSubscribers,
+    audit: counts,
+    message:
+      "Read-only consent audit complete. Registered accounts are never auto-subscribed without explicit opt-in consent.",
+  });
+}
+
+export async function GET() {
+  try {
+    return await buildReadOnlyAudit();
+  } catch (error) {
+    console.error("Subscriber audit error:", error);
+    return NextResponse.json({ error: "Failed to run subscriber audit" }, { status: 500 });
+  }
+}
 
 export async function POST() {
   try {
-    const session = await getServerSession(authOptions);
-    const userRoles = (session?.user as any)?.roles || [];
-    const hasAdminRole = Array.isArray(userRoles)
-      ? userRoles.some((r: string) => ['ADMIN', 'SUPER_ADMIN', 'admin', 'super_admin'].includes(r))
-      : ['admin', 'super_admin'].includes(userRoles);
-
-    if (!session || !hasAdminRole) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
-    }
-
-    await dbConnect();
-
-    // 1. Fetch all admin/super admin users to strictly exclude them
-    const adminUsers = await User.find(
-      { roles: { $in: ['ADMIN', 'SUPER_ADMIN'] } },
-      'email'
-    ).lean();
-    const adminEmails = new Set(
-      adminUsers.map((u: any) => (u.email || '').toLowerCase().trim()).filter(Boolean)
-    );
-
-    // Safety purge: Ensure no admin/staff emails remain in Subscriber collection
-    if (adminEmails.size > 0) {
-      await Subscriber.deleteMany({ email: { $in: Array.from(adminEmails) } });
-    }
-
-    // 2. Fetch only registered non-admin users (students and regular learners)
-    const users = await User.find(
-      { roles: { $nin: ['ADMIN', 'SUPER_ADMIN'] } },
-      'email name createdAt'
-    ).lean();
-
-    // 3. Fetch all existing subscribers
-    const existingSubscribers = await Subscriber.find({}, 'email').lean();
-    const existingEmails = new Set(
-      existingSubscribers.map((s: any) => s.email?.toLowerCase().trim())
-    );
-
-    // 4. Find unique registered users that are NOT yet in subscribers and NOT admins
-    const newSubscribersToInsert: any[] = [];
-    const seenNewEmails = new Set<string>();
-
-    for (const user of users) {
-      if (!user.email) continue;
-      const cleanEmail = user.email.toLowerCase().trim();
-
-      if (
-        !adminEmails.has(cleanEmail) &&
-        !existingEmails.has(cleanEmail) &&
-        !seenNewEmails.has(cleanEmail)
-      ) {
-        seenNewEmails.add(cleanEmail);
-        newSubscribersToInsert.push({
-          email: cleanEmail,
-          source: 'registered-user',
-          active: true,
-          createdAt: user.createdAt || new Date(),
-        });
-      }
-    }
-
-    // 5. Bulk insert if there are any new subscribers
-    if (newSubscribersToInsert.length > 0) {
-      try {
-        const ops = newSubscribersToInsert.map((item) => ({
-          updateOne: {
-            filter: { email: item.email },
-            update: {
-              $setOnInsert: {
-                email: item.email,
-                source: item.source,
-                active: true,
-                createdAt: item.createdAt,
-              },
-            },
-            upsert: true,
-          },
-        }));
-        await Subscriber.bulkWrite(ops);
-      } catch (insertErr) {
-        console.error("Bulk insert warning (some duplicates skipped):", insertErr);
-      }
-    }
-
-    const totalSubscribers = await Subscriber.countDocuments();
-    const activeSubscribers = await Subscriber.countDocuments({ active: { $ne: false } });
-    const totalUsersCount = await User.countDocuments();
-
-    return NextResponse.json({
-      success: true,
-      addedCount: newSubscribersToInsert.length,
-      totalRegisteredUsers: totalUsersCount,
-      adminCount: adminEmails.size,
-      studentUsersCount: users.length,
-      totalSubscribers,
-      activeSubscribers,
-      message:
-        newSubscribersToInsert.length > 0
-          ? `Successfully synced ${newSubscribersToInsert.length} new registered users into subscribers! (Excluding ${adminEmails.size} admin accounts)`
-          : `All student accounts are already synced (${adminEmails.size} admin accounts excluded).`,
-    });
-  } catch (error: any) {
-    console.error('Subscriber sync error:', error);
-    return NextResponse.json(
-      { error: 'Failed to sync subscribers' },
-      { status: 500 }
-    );
+    return await buildReadOnlyAudit();
+  } catch (error) {
+    console.error("Subscriber audit error:", error);
+    return NextResponse.json({ error: "Failed to run subscriber audit" }, { status: 500 });
   }
 }

@@ -17,6 +17,7 @@ export function SignupForm({ registrationEnabled }: SignupFormProps) {
     email: "",
     password: "",
   });
+  const [newsletterOptIn, setNewsletterOptIn] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -35,7 +36,7 @@ export function SignupForm({ registrationEnabled }: SignupFormProps) {
       const res = await fetch("/api/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({ ...formData, newsletterOptIn }),
       });
 
       if (res.ok) {
@@ -167,6 +168,20 @@ export function SignupForm({ registrationEnabled }: SignupFormProps) {
             onChange={handleChange}
             placeholder="••••••••"
           />
+
+          <label className="flex items-start gap-2.5 text-xs text-zinc-400 light:text-muted cursor-pointer select-none pt-1">
+            <input
+              type="checkbox"
+              name="newsletterOptIn"
+              checked={newsletterOptIn}
+              onChange={(e) => setNewsletterOptIn(e.target.checked)}
+              className="mt-0.5 rounded border-white/20 accent-accent"
+            />
+            <span>
+              Optional: Send me a confirmation link for CSwithBS newsletter updates.
+              You can create an account without subscribing.
+            </span>
+          </label>
 
           {error && (
             <div className="text-red-500 text-sm bg-red-500/10 p-2 rounded border border-red-500/20">

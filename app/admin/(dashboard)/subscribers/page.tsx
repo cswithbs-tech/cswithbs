@@ -5,197 +5,198 @@ import {
   Users,
   Search,
   Download,
-  Trash2,
   Mail,
-  Calendar,
   CheckCircle2,
   XCircle,
   Loader2,
   UserPlus,
-  RefreshCw,
   X,
-  Globe,
-  UserCheck,
   ChevronLeft,
   ChevronRight,
-  BookOpen,
-  FileText,
   ShieldCheck,
-  Filter,
+  Ban,
+  ClipboardCheck,
 } from "lucide-react";
 import { useToast } from "@/app/context/ToastContext";
-import { motion, AnimatePresence } from "framer-motion";
-import { ConfirmDialog } from "@/app/components/ui/ConfirmDialog";
 import { Button } from "@/app/components/ui/Button";
+import { NEWSLETTER_TOPICS } from "@/lib/newsletter-config";
 
 interface Subscriber {
   _id: string;
   email: string;
   active?: boolean;
+  status?: string;
+  consentStatus?: string;
+  consentSource?: string;
+  confirmedAt?: string | null;
   source?: string;
+  topics?: string[];
+  exclusionReason?: string;
   createdAt: string;
 }
 
 interface StatsData {
   total: number;
-  active: number;
-  inactive: number;
+  confirmed: number;
+  pending: number;
+  unsubscribed: number;
+  suppressed: number;
+  legacyUnverified: number;
   registeredUsers: number;
-  adminUsers?: number;
-  studentUsers?: number;
+}
+
+interface AuditReport {
+  totalRegisteredUsers: number;
+  adminCount: number;
+  studentUsersCount: number;
+  registeredNotInSubscribers: number;
+  audit: {
+    totalSubscribers: number;
+    confirmed: number;
+    pending: number;
+    legacyUnverified: number;
+    unsubscribed: number;
+    bounced: number;
+    complained: number;
+    suppressed: number;
+    adminRecordsPresent: number;
+    registeredUserOverlap: number;
+    registeredUserImports: number;
+  };
+  message: string;
+}
+
+function badgeForStatus(status?: string, consent?: string) {
+  const s = String(status || "").toLowerCase();
+  if (s === "confirmed" && (consent === "double_opt_in" || consent === "explicit")) {
+    return { label: "confirmed", cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" };
+  }
+  if (s === "complained") {
+    return { label: "complained", cls: "bg-red-500/20 text-red-300 border-red-500/40" };
+  }
+  if (s === "bounced") {
+    return { label: "bounced", cls: "bg-red-500/15 text-red-300 border-red-500/30" };
+  }
+  if (s === "suppressed") {
+    return { label: "suppressed", cls: "bg-orange-500/15 text-orange-300 border-orange-500/30" };
+  }
+  if (s === "unsubscribed") {
+    return { label: "unsubscribed", cls: "bg-zinc-700/40 text-zinc-300 border-zinc-600/40" };
+  }
+  if (consent === "legacy_unverified") {
+    return { label: "legacy review", cls: "bg-amber-500/15 text-amber-300 border-amber-500/30" };
+  }
+  return { label: "pending", cls: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30" };
 }
 
 export default function SubscribersPage() {
   const [subscribers, setSubscribers] = useState<Subscriber[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
-  const [sourceFilter, setSourceFilter] = useState<string>("all");
-  const [sortBy, setSortBy] = useState<"alpha_asc" | "alpha_desc" | "newest" | "oldest">("alpha_asc");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [sourceFilter, setSourceFilter] = useState("all");
+  const [topicFilter, setTopicFilter] = useState("all");
+  const [consentFrom, setConsentFrom] = useState("");
+  const [consentTo, setConsentTo] = useState("");
+  const [sortBy, setSortBy] = useState("alpha_asc");
   const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(10);
+  const [limit] = useState(20);
   const [totalPages, setTotalPages] = useState(1);
   const [totalFiltered, setTotalFiltered] = useState(0);
 
   const [stats, setStats] = useState<StatsData>({
     total: 0,
-    active: 0,
-    inactive: 0,
+    confirmed: 0,
+    pending: 0,
+    unsubscribed: 0,
+    suppressed: 0,
+    legacyUnverified: 0,
     registeredUsers: 0,
-    adminUsers: 0,
-    studentUsers: 0,
   });
 
-  // Modal States
   const [showAddModal, setShowAddModal] = useState(false);
   const [newEmail, setNewEmail] = useState("");
   const [newSource, setNewSource] = useState("admin-manual");
+  const [explicitConsentChecked, setExplicitConsentChecked] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
 
-  const [confirmSyncOpen, setConfirmSyncOpen] = useState(false);
-  const [isSyncing, setIsSyncing] = useState(false);
-
-  const [confirmData, setConfirmData] = useState<{
-    id: string;
-    email: string;
-  } | null>(null);
+  const [auditReport, setAuditReport] = useState<AuditReport | null>(null);
+  const [showAuditModal, setShowAuditModal] = useState(false);
+  const [runningAudit, setRunningAudit] = useState(false);
 
   const { showToast } = useToast() || { showToast: console.log };
 
-  // Fetch Subscribers with pagination, search, status, and alphabetical sort
   const fetchSubscribers = useCallback(async () => {
     setLoading(true);
     try {
       const params = new URLSearchParams({
-        page: page.toString(),
-        limit: limit.toString(),
+        page: String(page),
+        limit: String(limit),
         sort: sortBy,
       });
-
-      if (searchTerm.trim()) {
-        params.append("q", searchTerm.trim());
-      }
-      if (statusFilter !== "all") {
-        params.append("status", statusFilter);
-      }
-      if (sourceFilter !== "all") {
-        params.append("source", sourceFilter);
-      }
+      if (searchTerm.trim()) params.set("q", searchTerm.trim());
+      if (statusFilter !== "all") params.set("status", statusFilter);
+      if (sourceFilter !== "all") params.set("source", sourceFilter);
+      if (topicFilter !== "all") params.set("topic", topicFilter);
+      if (consentFrom) params.set("consentFrom", consentFrom);
+      if (consentTo) params.set("consentTo", consentTo);
 
       const res = await fetch(`/api/admin/subscribers?${params.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        // Support both paginated structure and legacy array fallback
-        if (data.subscribers) {
-          setSubscribers(data.subscribers);
-          setTotalPages(data.pagination.totalPages || 1);
-          setTotalFiltered(data.pagination.total || 0);
-          if (data.stats) {
-            setStats(data.stats);
-          }
-        } else if (Array.isArray(data)) {
-          setSubscribers(data);
-          setTotalFiltered(data.length);
-          setTotalPages(Math.ceil(data.length / limit) || 1);
-        }
-      } else {
-        showToast("Failed to load subscribers", "error");
+      if (!res.ok) throw new Error("Failed to load subscribers");
+      const data = await res.json();
+      setSubscribers(Array.isArray(data.subscribers) ? data.subscribers : []);
+      setTotalPages(data.pagination?.totalPages || 1);
+      setTotalFiltered(data.pagination?.total || 0);
+      if (data.stats) {
+        setStats({
+          total: Number(data.stats.total || 0),
+          confirmed: Number(data.stats.confirmed ?? data.stats.active ?? 0),
+          pending: Number(data.stats.pending || 0),
+          unsubscribed: Number(data.stats.unsubscribed || 0),
+          suppressed: Number(data.stats.suppressed || 0),
+          legacyUnverified: Number(data.stats.legacyUnverified || 0),
+          registeredUsers: Number(data.stats.registeredUsers || 0),
+        });
       }
-    } catch (error) {
-      console.error("Failed to fetch subscribers", error);
-      showToast("Network error loading subscribers", "error");
+    } catch {
+      showToast("Failed to load subscribers.", "error");
     } finally {
       setLoading(false);
     }
-  }, [page, limit, searchTerm, statusFilter, sourceFilter, sortBy, showToast]);
+  }, [page, limit, sortBy, searchTerm, statusFilter, sourceFilter, topicFilter, consentFrom, consentTo, showToast]);
 
   useEffect(() => {
-    fetchSubscribers();
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      void fetchSubscribers();
+    });
+    return () => {
+      active = false;
+    };
   }, [fetchSubscribers]);
 
-  // Debounced search reset to page 1
-  useEffect(() => {
-    setPage(1);
-  }, [searchTerm, statusFilter, sourceFilter, limit, sortBy]);
-
-  // Handle Sync Registered Users into Subscriber DB
-  const handleSyncUsers = async () => {
-    setIsSyncing(true);
+  const handleRunAudit = async () => {
+    setShowAuditModal(true);
+    setRunningAudit(true);
     try {
-      const res = await fetch("/api/admin/subscribers/sync", {
-        method: "POST",
-      });
+      const res = await fetch("/api/admin/subscribers/sync", { method: "GET" });
       const data = await res.json();
-
-      if (res.ok) {
-        showToast(data.message || "Registered users synced successfully!", "success");
-        setConfirmSyncOpen(false);
-        fetchSubscribers();
+      if (!res.ok) {
+        showToast(data.error || "Audit failed.", "error");
       } else {
-        showToast(data.error || "Failed to sync registered users", "error");
-      }
-    } catch (e) {
-      showToast("Network error syncing users", "error");
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
-  // Toggle Active/Inactive state
-  const handleToggleStatus = async (id: string, currentActive: boolean) => {
-    try {
-      const res = await fetch("/api/admin/subscribers", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, active: !currentActive }),
-      });
-
-      if (res.ok) {
-        setSubscribers((prev) =>
-          prev.map((s) => (s._id === id ? { ...s, active: !currentActive } : s))
-        );
-        setStats((prev) => ({
-          ...prev,
-          active: !currentActive ? prev.active + 1 : prev.active - 1,
-          inactive: !currentActive ? prev.inactive - 1 : prev.inactive + 1,
-        }));
-        showToast(
-          `Subscriber marked as ${!currentActive ? "Active" : "Inactive"}`,
-          "success"
-        );
-      } else {
-        showToast("Failed to update status", "error");
+        setAuditReport(data);
       }
     } catch {
-      showToast("Network error", "error");
+      showToast("Network error running consent audit.", "error");
+    } finally {
+      setRunningAudit(false);
     }
   };
 
-  // Manually Add Subscriber
   const handleAddSubscriber = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newEmail.trim()) return;
-
     setIsAdding(true);
     try {
       const res = await fetch("/api/admin/subscribers", {
@@ -203,590 +204,432 @@ export default function SubscribersPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email: newEmail.trim(),
-          source: newSource || "admin-manual",
+          source: newSource,
+          explicitConsentConfirmed: explicitConsentChecked,
         }),
       });
-
       const data = await res.json();
-      if (res.ok) {
-        showToast("Subscriber added to audience!", "success");
-        setNewEmail("");
-        setShowAddModal(false);
-        fetchSubscribers();
+      if (!res.ok) {
+        showToast(data.error || "Could not add subscriber.", "error");
       } else {
-        showToast(data.error || "Failed to add subscriber", "error");
+        showToast(data.message || "Subscriber added.", "success");
+        setShowAddModal(false);
+        setNewEmail("");
+        setExplicitConsentChecked(false);
+        fetchSubscribers();
       }
     } catch {
-      showToast("Network error", "error");
+      showToast("Network error adding subscriber.", "error");
     } finally {
       setIsAdding(false);
     }
   };
 
-  // Delete Subscriber
-  const handleDelete = (id: string, email: string) => {
-    setConfirmData({ id, email });
-  };
-
-  const executeDelete = async () => {
-    if (!confirmData) return;
-
+  const handleSuppress = async (id: string) => {
     try {
-      const res = await fetch(`/api/admin/subscribers?id=${confirmData.id}`, {
-        method: "DELETE",
+      const res = await fetch("/api/admin/subscribers", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, action: "suppress" }),
       });
-      if (res.ok) {
-        showToast("Subscriber removed", "success");
-        fetchSubscribers();
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || "Failed to suppress subscriber.", "error");
       } else {
-        throw new Error("Delete failed");
+        showToast("Subscriber suppressed from all future broadcasts.", "success");
+        fetchSubscribers();
       }
-    } catch (error) {
-      showToast("Failed to remove subscriber", "error");
-    } finally {
-      setConfirmData(null);
-    }
-  };
-
-  // Export full CSV (fetches all without pagination)
-  const exportCSV = async () => {
-    try {
-      showToast("Preparing CSV export...", "info");
-      const res = await fetch("/api/admin/subscribers?export=true");
-      if (!res.ok) throw new Error("Failed to export");
-
-      const allData: Subscriber[] = await res.json();
-
-      const headers = ["ID,Email,Source,Status,Joined Date"];
-      const rows = allData.map(
-        (s) =>
-          `"${s._id}","${s.email}","${s.source || "homepage"}","${
-            s.active !== false ? "Active" : "Unsubscribed"
-          }","${new Date(s.createdAt).toISOString()}"`
-      );
-
-      const csvContent = "data:text/csv;charset=utf-8," + [headers, ...rows].join("\n");
-      const encodedUri = encodeURI(csvContent);
-      const link = document.createElement("a");
-      link.setAttribute("href", encodedUri);
-      link.setAttribute(
-        "download",
-        `cswithbs_subscribers_${new Date().toISOString().split("T")[0]}.csv`
-      );
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      showToast(`Exported ${allData.length} subscribers!`, "success");
     } catch {
-      showToast("Failed to export CSV", "error");
+      showToast("Network error suppressing subscriber.", "error");
     }
   };
 
-  // Source Badge Helper
-  const renderSourceBadge = (source = "homepage") => {
-    switch (source) {
-      case "registered-user":
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-            <UserCheck size={12} className="text-indigo-400" />
-            Registered User
-          </span>
-        );
-      case "blog":
-      case "blog-post":
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-            <FileText size={12} className="text-emerald-400" />
-            Blog Post
-          </span>
-        );
-      case "courses":
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono bg-amber-500/10 text-amber-400 border border-amber-500/20">
-            <BookOpen size={12} className="text-amber-400" />
-            Courses Page
-          </span>
-        );
-      case "admin-manual":
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono bg-purple-500/10 text-purple-400 border border-purple-500/20">
-            <ShieldCheck size={12} className="text-purple-400" />
-            Admin Added
-          </span>
-        );
-      default:
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono bg-zinc-800 text-zinc-300 border border-zinc-700">
-            <Globe size={12} className="text-zinc-400" />
-            Homepage
-          </span>
-        );
+  const handleExportCsv = async () => {
+    try {
+      const params = new URLSearchParams({ export: "true", sort: sortBy });
+      if (statusFilter !== "all") params.set("status", statusFilter);
+      if (sourceFilter !== "all") params.set("source", sourceFilter);
+      if (topicFilter !== "all") params.set("topic", topicFilter);
+      const res = await fetch(`/api/admin/subscribers?${params.toString()}`);
+      if (!res.ok) {
+        showToast("Export failed.", "error");
+        return;
+      }
+      const rows: Subscriber[] = await res.json();
+      const csv = [
+        "email,status,consentStatus,source,confirmedAt,createdAt",
+        ...rows.map((r) =>
+          [
+            JSON.stringify(r.email || ""),
+            JSON.stringify(r.status || ""),
+            JSON.stringify(r.consentStatus || ""),
+            JSON.stringify(r.source || ""),
+            JSON.stringify(r.confirmedAt || ""),
+            JSON.stringify(r.createdAt || ""),
+          ].join(","),
+        ),
+      ].join("\n");
+      const blob = new Blob([csv], { type: "text/csv" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "cswithbs-subscribers-audit.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      showToast("Failed to export CSV.", "error");
     }
   };
-
-  const startIndex = (page - 1) * limit + 1;
-  const endIndex = Math.min(page * limit, totalFiltered);
 
   return (
-    <div className="p-6 md:p-8 w-full space-y-6 animate-fade-in font-sans min-h-screen max-w-7xl mx-auto">
-      {/* 1. Header with Actions */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-zinc-800/80 pb-6">
+    <div className="space-y-6 pb-16">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5">
         <div>
-          <h1 className="text-3xl font-bold text-white mb-1.5 flex items-center gap-3">
-            <Mail size={32} className="text-amber-500" />
-            Subscribers & Audience
+          <h1 className="text-2xl font-serif font-bold text-white flex items-center gap-2">
+            <Users className="text-accent" size={24} />
+            Newsletter Subscribers
           </h1>
-          <p className="text-zinc-400 text-sm">
-            Manage your newsletter audience (
-            <span className="text-amber-400 font-semibold">{stats.active} active</span> /{" "}
-            {stats.total} total)
+          <p className="text-xs text-zinc-400 mt-1">
+            Consent-audited subscriber list. Registered accounts are never auto-subscribed without opt-in.
           </p>
         </div>
 
-        {/* Action Buttons */}
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Sync Registered Users Button */}
-          <button
-            onClick={() => setConfirmSyncOpen(true)}
-            disabled={isSyncing}
-            className="flex items-center gap-2 bg-zinc-900 hover:bg-zinc-800 text-amber-400 border border-amber-500/30 px-3.5 py-2 rounded-xl text-sm font-semibold transition-all active:scale-95 shadow-sm hover:border-amber-500/50"
-            title="Import registered user accounts into subscribers without duplicates"
-          >
-            {isSyncing ? (
-              <Loader2 size={16} className="animate-spin text-amber-400" />
-            ) : (
-              <RefreshCw size={16} className="text-amber-400" />
-            )}
-            Sync Registered Users
-          </button>
-
-          {/* Add Subscriber Button */}
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="flex items-center gap-2 bg-amber-500 hover:bg-amber-400 text-black font-semibold text-sm px-4 py-2 rounded-xl transition-all active:scale-95 shadow-md shadow-amber-500/10"
-          >
-            <UserPlus size={16} /> Add Subscriber
-          </button>
-
-          {/* Export CSV Button */}
-          <button
-            onClick={exportCSV}
-            disabled={loading || stats.total === 0}
-            className="flex items-center gap-2 bg-zinc-800 hover:bg-zinc-700 text-white px-3.5 py-2 rounded-xl text-sm font-semibold transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Download size={16} /> Export CSV
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" onClick={handleRunAudit}>
+            <ClipboardCheck size={14} className="mr-1.5" /> Read-Only Consent Audit
+          </Button>
+          <Button size="sm" variant="outline" onClick={handleExportCsv}>
+            <Download size={14} className="mr-1.5" /> Export CSV
+          </Button>
+          <Button size="sm" onClick={() => setShowAddModal(true)}>
+            <UserPlus size={14} className="mr-1.5" /> Add Subscriber
+          </Button>
         </div>
       </div>
 
-      {/* 2. Top Metric Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {/* Total Audience */}
-        <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-xl p-4.5 backdrop-blur-sm">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs uppercase font-mono text-zinc-500">Total Audience</span>
-            <Users size={16} className="text-zinc-400" />
-          </div>
-          <div className="text-2xl font-bold text-white font-mono">{stats.total}</div>
-          <p className="text-[11px] text-zinc-500 mt-1">Total email subscribers</p>
+      {/* Stats */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="p-4 rounded-xl bg-zinc-900/70 border border-white/10">
+          <p className="text-[11px] uppercase text-zinc-400">Confirmed Eligible</p>
+          <p className="text-2xl font-bold text-emerald-400 mt-1">{stats.confirmed}</p>
         </div>
-
-        {/* Active Subscribers */}
-        <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-xl p-4.5 backdrop-blur-sm">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs uppercase font-mono text-emerald-400/80">Active</span>
-            <CheckCircle2 size={16} className="text-emerald-400" />
-          </div>
-          <div className="text-2xl font-bold text-emerald-400 font-mono">{stats.active}</div>
-          <p className="text-[11px] text-zinc-500 mt-1">Ready to receive newsletters</p>
+        <div className="p-4 rounded-xl bg-zinc-900/70 border border-white/10">
+          <p className="text-[11px] uppercase text-zinc-400">Pending</p>
+          <p className="text-2xl font-bold text-cyan-400 mt-1">{stats.pending}</p>
         </div>
-
-        {/* Inactive Subscribers */}
-        <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-xl p-4.5 backdrop-blur-sm">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs uppercase font-mono text-zinc-400">Unsubscribed</span>
-            <XCircle size={16} className="text-zinc-500" />
-          </div>
-          <div className="text-2xl font-bold text-zinc-400 font-mono">{stats.inactive}</div>
-          <p className="text-[11px] text-zinc-500 mt-1">Opted out from emails</p>
+        <div className="p-4 rounded-xl bg-zinc-900/70 border border-white/10">
+          <p className="text-[11px] uppercase text-zinc-400">Legacy Review</p>
+          <p className="text-2xl font-bold text-amber-400 mt-1">{stats.legacyUnverified}</p>
         </div>
-
-        {/* Registered Users in DB */}
-        <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-xl p-4.5 backdrop-blur-sm">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs uppercase font-mono text-indigo-400/80">Registered Users</span>
-            <UserCheck size={16} className="text-indigo-400" />
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-indigo-300 font-mono">
-              {stats.registeredUsers}
-            </span>
-            <span className="text-xs text-zinc-500 font-mono">accounts</span>
-          </div>
-          <div className="flex items-center gap-1.5 mt-1.5 text-[11px] font-mono flex-wrap">
-            <span className="text-emerald-400 font-medium">
-              {stats.studentUsers ?? (stats.registeredUsers - (stats.adminUsers || 0))} Students
-            </span>
-            <span className="text-zinc-600">&bull;</span>
-            <span className="text-amber-400 font-medium">
-              {stats.adminUsers || 0} Admins (Excluded)
-            </span>
-          </div>
+        <div className="p-4 rounded-xl bg-zinc-900/70 border border-white/10">
+          <p className="text-[11px] uppercase text-zinc-400">Unsubscribed</p>
+          <p className="text-2xl font-bold text-zinc-200 mt-1">{stats.unsubscribed}</p>
+        </div>
+        <div className="p-4 rounded-xl bg-zinc-900/70 border border-white/10">
+          <p className="text-[11px] uppercase text-zinc-400">Suppressed</p>
+          <p className="text-2xl font-bold text-red-400 mt-1">{stats.suppressed}</p>
         </div>
       </div>
 
-      {/* 3. Search, Filters, and Per-Page Controls Row */}
-      <div className="bg-zinc-900/20 border border-zinc-800/80 rounded-xl p-3.5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-        {/* Left: Search input */}
-        <div className="relative flex-1 max-w-md">
-          <Search
-            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500"
-            size={16}
-          />
+      {/* Filters */}
+      <div className="p-4 rounded-2xl bg-zinc-900/60 border border-white/10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+        <div className="relative">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
           <input
-            type="text"
-            placeholder="Search subscriber emails..."
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="bg-zinc-900 border border-zinc-800 text-sm text-white pl-10 pr-4 py-2 rounded-lg focus:outline-none focus:border-amber-500/50 w-full transition-colors"
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Search email..."
+            className="w-full bg-black/50 border border-white/10 rounded-lg pl-9 pr-3 py-2 text-xs text-white outline-none focus:border-accent"
           />
-          {searchTerm && (
-            <button
-              onClick={() => setSearchTerm("")}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white"
-            >
-              <X size={14} />
-            </button>
-          )}
         </div>
-
-        {/* Right: Filters & Page Size Selector */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Status Tabs */}
-          <div className="flex items-center bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
-            <button
-              onClick={() => setStatusFilter("all")}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
-                statusFilter === "all"
-                  ? "bg-zinc-800 text-white"
-                  : "text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              All ({stats.total})
-            </button>
-            <button
-              onClick={() => setStatusFilter("active")}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
-                statusFilter === "active"
-                  ? "bg-emerald-500/20 text-emerald-400"
-                  : "text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              Active ({stats.active})
-            </button>
-            <button
-              onClick={() => setStatusFilter("inactive")}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
-                statusFilter === "inactive"
-                  ? "bg-zinc-800 text-zinc-300"
-                  : "text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              Inactive ({stats.inactive})
-            </button>
-          </div>
-
-          {/* Sort selector (Alphabetical A-Z default) */}
-          <div className="flex items-center gap-1.5 text-xs text-zinc-400 bg-zinc-950 border border-zinc-800 px-3 py-1.5 rounded-lg">
-            <span>Sort:</span>
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
-              className="bg-transparent text-white font-semibold focus:outline-none cursor-pointer"
-            >
-              <option value="alpha_asc" className="bg-zinc-900 text-white">Alphabetical (A → Z)</option>
-              <option value="alpha_desc" className="bg-zinc-900 text-white">Alphabetical (Z → A)</option>
-              <option value="newest" className="bg-zinc-900 text-white">Newest First</option>
-              <option value="oldest" className="bg-zinc-900 text-white">Oldest First</option>
-            </select>
-          </div>
-
-          {/* Rows per page selector (10, 20, 50, 100) */}
-          <div className="flex items-center gap-1.5 text-xs text-zinc-400 bg-zinc-950 border border-zinc-800 px-3 py-1.5 rounded-lg">
-            <span>Show:</span>
-            <select
-              value={limit}
-              onChange={(e) => setLimit(parseInt(e.target.value, 10))}
-              className="bg-transparent text-white font-semibold focus:outline-none cursor-pointer"
-            >
-              <option value="10" className="bg-zinc-900 text-white">10</option>
-              <option value="20" className="bg-zinc-900 text-white">20</option>
-              <option value="50" className="bg-zinc-900 text-white">50</option>
-              <option value="100" className="bg-zinc-900 text-white">100</option>
-            </select>
-            <span>per page</span>
-          </div>
-        </div>
+        <select
+          value={sourceFilter}
+          onChange={(e) => {
+            setSourceFilter(e.target.value);
+            setPage(1);
+          }}
+          className="bg-black/50 border border-white/10 rounded-lg px-2.5 py-2 text-xs text-white"
+        >
+          <option value="all">All sources</option>
+          <option value="homepage">Homepage</option>
+          <option value="registration">Registration</option>
+          <option value="registered-user">Legacy import</option>
+          <option value="admin-manual">Admin manual</option>
+        </select>
+        <select
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(1);
+          }}
+          className="bg-black/50 border border-white/10 rounded-lg px-2.5 py-2 text-xs text-white"
+        >
+          <option value="all">All statuses</option>
+          <option value="confirmed">Confirmed eligible</option>
+          <option value="pending">Pending confirmation</option>
+          <option value="legacy_unverified">Legacy unverified</option>
+          <option value="unsubscribed">Unsubscribed</option>
+          <option value="bounced">Hard bounced</option>
+          <option value="complained">Complained</option>
+          <option value="suppressed">Suppressed</option>
+        </select>
+        <select
+          value={topicFilter}
+          onChange={(e) => {
+            setTopicFilter(e.target.value);
+            setPage(1);
+          }}
+          className="bg-black/50 border border-white/10 rounded-lg px-2.5 py-2 text-xs text-white"
+        >
+          <option value="all">All topics</option>
+          {NEWSLETTER_TOPICS.map((t) => (
+            <option key={t.key} value={t.key}>
+              {t.label}
+            </option>
+          ))}
+        </select>
+        <input
+          type="date"
+          value={consentFrom}
+          onChange={(e) => {
+            setConsentFrom(e.target.value);
+            setPage(1);
+          }}
+          title="Consent date from"
+          className="bg-black/50 border border-white/10 rounded-lg px-2.5 py-2 text-xs text-white"
+        />
+        <input
+          type="date"
+          value={consentTo}
+          onChange={(e) => {
+            setConsentTo(e.target.value);
+            setPage(1);
+          }}
+          title="Consent date to"
+          className="bg-black/50 border border-white/10 rounded-lg px-2.5 py-2 text-xs text-white"
+        />
       </div>
 
-      {/* 4. Subscribers Table */}
-      <div className="bg-zinc-900/20 border border-zinc-800 rounded-xl overflow-hidden backdrop-blur-sm">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-zinc-950/70 text-zinc-400 text-xs uppercase tracking-wider font-mono">
-            <tr>
-              <th className="px-6 py-4 font-medium">Email Address</th>
-              <th className="px-6 py-4 font-medium">Source</th>
-              <th className="px-6 py-4 font-medium">Status</th>
-              <th className="px-6 py-4 font-medium text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-zinc-800/50">
-            {loading ? (
+      {/* Table */}
+      <div className="rounded-2xl bg-zinc-900/60 border border-white/10 overflow-x-auto">
+        {loading ? (
+          <div className="py-16 flex justify-center">
+            <Loader2 className="animate-spin text-accent" size={24} />
+          </div>
+        ) : subscribers.length === 0 ? (
+          <div className="py-16 text-center text-sm text-zinc-400">
+            No matching subscribers found.
+          </div>
+        ) : (
+          <table className="w-full text-xs text-left min-w-[780px]">
+            <thead className="text-zinc-400 border-b border-white/10 bg-black/20">
               <tr>
-                <td colSpan={4} className="p-16 text-center">
-                  <Loader2 className="w-8 h-8 text-amber-500 animate-spin mx-auto mb-4" />
-                  <p className="text-zinc-400 text-sm">Loading subscribers...</p>
-                </td>
+                <th className="py-3 px-4">Email</th>
+                <th className="py-3 px-3">Status</th>
+                <th className="py-3 px-3">Consent</th>
+                <th className="py-3 px-3">Source</th>
+                <th className="py-3 px-3">Exclusion Reason</th>
+                <th className="py-3 px-4 text-right">Actions</th>
               </tr>
-            ) : subscribers.length === 0 ? (
-              <tr>
-                <td colSpan={4} className="p-16 text-center">
-                  <Users className="w-12 h-12 text-zinc-700 mx-auto mb-3" />
-                  <p className="text-zinc-300 text-lg font-medium">
-                    No subscribers found
-                  </p>
-                  <p className="text-zinc-500 text-xs mt-1">
-                    {searchTerm
-                      ? `No subscribers matched "${searchTerm}".`
-                      : "Click 'Sync Registered Users' or 'Add Subscriber' to grow your audience!"}
-                  </p>
-                </td>
-              </tr>
-            ) : (
-              subscribers.map((sub) => {
-                const isActive = sub.active !== false;
+            </thead>
+            <tbody className="divide-y divide-white/5 text-zinc-200">
+              {subscribers.map((sub) => {
+                const badge = badgeForStatus(sub.status, sub.consentStatus);
+                const alreadySuppressed = ["complained", "bounced", "suppressed", "unsubscribed"].includes(
+                  String(sub.status || "").toLowerCase(),
+                );
                 return (
-                  <tr
-                    key={sub._id}
-                    className="group hover:bg-zinc-900/40 transition-colors"
-                  >
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 font-bold uppercase text-xs shrink-0">
-                          {sub.email.substring(0, 2)}
+                  <tr key={sub._id} className="hover:bg-white/[0.02]">
+                    <td className="py-3 px-4 font-mono flex items-center gap-2">
+                      <Mail size={13} className="text-zinc-500 shrink-0" />
+                      {sub.email}
+                    </td>
+                    <td className="py-3 px-3">
+                      <span className={`px-2 py-0.5 rounded-full border text-[10px] font-mono uppercase ${badge.cls}`}>
+                        {badge.label}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-zinc-400">
+                      {sub.consentStatus || "none"}
+                      {sub.confirmedAt ? (
+                        <div className="text-[10px] text-zinc-500">
+                          {new Date(sub.confirmedAt).toLocaleDateString("en-IN")}
                         </div>
-                        <span className="text-zinc-200 font-medium font-mono text-sm truncate max-w-xs md:max-w-md">
-                          {sub.email}
+                      ) : null}
+                    </td>
+                    <td className="py-3 px-3 text-zinc-400">{sub.source || "—"}</td>
+                    <td className="py-3 px-3">
+                      {sub.exclusionReason ? (
+                        <span className="inline-flex items-center gap-1 text-amber-300">
+                          <XCircle size={12} /> {sub.exclusionReason}
                         </span>
-                      </div>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-emerald-400">
+                          <CheckCircle2 size={12} /> Eligible
+                        </span>
+                      )}
                     </td>
-                    <td className="px-6 py-4">
-                      {renderSourceBadge(sub.source)}
-                    </td>
-                    <td className="px-6 py-4">
-                      <button
-                        onClick={() => handleToggleStatus(sub._id, isActive)}
-                        title="Click to toggle Active / Inactive"
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
-                          isActive
-                            ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20 hover:bg-emerald-500/20"
-                            : "bg-zinc-800 text-zinc-400 border-zinc-700 hover:bg-zinc-700"
-                        }`}
-                      >
-                        {isActive ? (
-                          <>
-                            <CheckCircle2 size={12} />
-                            Active
-                          </>
-                        ) : (
-                          <>
-                            <XCircle size={12} />
-                            Inactive
-                          </>
-                        )}
-                      </button>
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <button
-                        onClick={() => handleDelete(sub._id, sub.email)}
-                        className="p-2 hover:bg-red-500/10 text-zinc-500 hover:text-red-400 rounded-lg transition-colors"
-                        title="Remove Subscriber"
-                      >
-                        <Trash2 size={16} />
-                      </button>
+                    <td className="py-3 px-4 text-right">
+                      {!alreadySuppressed && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleSuppress(sub._id)}
+                          className="border-orange-500/30 text-orange-300 hover:bg-orange-500/10"
+                        >
+                          <Ban size={12} className="mr-1" /> Suppress
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 );
-              })
-            )}
-          </tbody>
-        </table>
-
-        {/* 5. Pagination Controls Footer */}
-        {!loading && totalFiltered > 0 && (
-          <div className="bg-zinc-950/50 border-t border-zinc-800/80 px-6 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-400">
-            <div>
-              Showing <span className="text-white font-mono">{startIndex}</span> to{" "}
-              <span className="text-white font-mono">{endIndex}</span> of{" "}
-              <span className="text-white font-mono">{totalFiltered}</span> subscribers
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={page <= 1}
-                className="p-1.5 rounded-lg border border-zinc-800 hover:bg-zinc-900 disabled:opacity-40 disabled:cursor-not-allowed text-zinc-300"
-                title="Previous Page"
-              >
-                <ChevronLeft size={16} />
-              </button>
-
-              <div className="flex items-center gap-1 font-mono">
-                {Array.from({ length: totalPages }, (_, i) => i + 1)
-                  .filter((p) => p === 1 || p === totalPages || Math.abs(p - page) <= 1)
-                  .map((p, idx, arr) => (
-                    <span key={p} className="flex items-center">
-                      {idx > 0 && arr[idx - 1] !== p - 1 && (
-                        <span className="px-1 text-zinc-600">...</span>
-                      )}
-                      <button
-                        onClick={() => setPage(p)}
-                        className={`w-7 h-7 rounded-lg text-xs font-semibold transition-colors ${
-                          page === p
-                            ? "bg-amber-500 text-black"
-                            : "hover:bg-zinc-900 text-zinc-300"
-                        }`}
-                      >
-                        {p}
-                      </button>
-                    </span>
-                  ))}
-              </div>
-
-              <button
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={page >= totalPages}
-                className="p-1.5 rounded-lg border border-zinc-800 hover:bg-zinc-900 disabled:opacity-40 disabled:cursor-not-allowed text-zinc-300"
-                title="Next Page"
-              >
-                <ChevronRight size={16} />
-              </button>
-            </div>
-          </div>
+              })}
+            </tbody>
+          </table>
         )}
+
+        <div className="px-4 py-3 border-t border-white/10 flex items-center justify-between text-xs text-zinc-400">
+          <span>
+            Showing {subscribers.length} of {totalFiltered}
+          </span>
+          <div className="flex items-center gap-2">
+            <select
+              value={sortBy}
+              onChange={(e) => {
+                setSortBy(e.target.value);
+                setPage(1);
+              }}
+              className="bg-black/50 border border-white/10 rounded px-2 py-1 text-xs text-white"
+            >
+              <option value="alpha_asc">A–Z</option>
+              <option value="alpha_desc">Z–A</option>
+              <option value="newest">Newest</option>
+              <option value="oldest">Oldest</option>
+            </select>
+            <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+              <ChevronLeft size={14} />
+            </Button>
+            <span>
+              {page} / {totalPages}
+            </span>
+            <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>
+              <ChevronRight size={14} />
+            </Button>
+          </div>
+        </div>
       </div>
 
-      {/* 6. Sync Registered Users Modal */}
-      <ConfirmDialog
-        isOpen={confirmSyncOpen}
-        onClose={() => setConfirmSyncOpen(false)}
-        onConfirm={handleSyncUsers}
-        title="Sync Registered Users into Subscribers?"
-        description={`This will scan all ${stats.registeredUsers} registered user accounts and import missing student accounts into your audience. All ${stats.adminUsers || 4} Super Admin & Admin accounts are automatically excluded to preserve your Resend quota. Existing subscribers will NOT be duplicated.`}
-        variant="info"
-        confirmText={isSyncing ? "Syncing..." : "Sync All Users Now"}
-      />
-
-      {/* 7. Add Subscriber Modal */}
-      <AnimatePresence>
-        {showAddModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-zinc-900 border border-white/15 rounded-2xl p-6 max-w-md w-full shadow-2xl relative"
-            >
-              <button
-                onClick={() => setShowAddModal(false)}
-                className="absolute top-4 right-4 text-zinc-500 hover:text-white p-1 rounded-lg"
-              >
+      {/* Add Subscriber Modal */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleAddSubscriber}
+            className="bg-zinc-900 border border-white/10 rounded-2xl max-w-md w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-serif font-bold text-white">Add Subscriber</h2>
+              <button type="button" onClick={() => setShowAddModal(false)} className="text-zinc-400 hover:text-white">
                 <X size={18} />
               </button>
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1">Email address</label>
+              <input
+                type="email"
+                required
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                className="w-full bg-black/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1">Source label</label>
+              <input
+                type="text"
+                value={newSource}
+                onChange={(e) => setNewSource(e.target.value)}
+                className="w-full bg-black/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-white"
+              />
+            </div>
+            <label className="flex items-start gap-2 text-xs text-zinc-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={explicitConsentChecked}
+                onChange={(e) => setExplicitConsentChecked(e.target.checked)}
+                className="mt-0.5 accent-accent"
+              />
+              <span>
+                I attest that this recipient gave explicit opt-in consent. (Leave unchecked to save as <strong>pending</strong>.)
+              </span>
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setShowAddModal(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isAdding}>
+                {isAdding ? <Loader2 size={14} className="animate-spin mr-1.5" /> : null}
+                Save
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
 
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-10 h-10 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
-                  <UserPlus size={20} />
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold text-white">Add Subscriber</h3>
-                  <p className="text-xs text-zinc-400">
-                    Manually add an email to the newsletter audience.
-                  </p>
+      {/* Read-Only Consent Audit Modal */}
+      {showAuditModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-zinc-900 border border-white/10 rounded-2xl max-w-lg w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-serif font-bold text-white flex items-center gap-2">
+                <ShieldCheck size={18} className="text-emerald-400" /> Read-Only Consent Audit
+              </h2>
+              <button onClick={() => setShowAuditModal(false)} className="text-zinc-400 hover:text-white">
+                <X size={18} />
+              </button>
+            </div>
+            {runningAudit || !auditReport ? (
+              <div className="py-10 flex justify-center">
+                <Loader2 className="animate-spin text-accent" size={24} />
+              </div>
+            ) : (
+              <div className="space-y-3 text-xs text-zinc-300">
+                <p className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-200">
+                  {auditReport.message}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="p-2.5 rounded-lg bg-black/40 border border-white/10">
+                    Registered accounts (non-admin): <strong>{auditReport.studentUsersCount}</strong>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-black/40 border border-white/10">
+                    Not in subscriber list: <strong>{auditReport.registeredNotInSubscribers}</strong>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-black/40 border border-white/10">
+                    Confirmed eligible: <strong>{auditReport.audit.confirmed}</strong>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-black/40 border border-white/10">
+                    Legacy unverified: <strong>{auditReport.audit.legacyUnverified}</strong>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-black/40 border border-white/10">
+                    Registered-user imports: <strong>{auditReport.audit.registeredUserImports}</strong>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-black/40 border border-white/10">
+                    Hard bounced / complained: <strong>{auditReport.audit.bounced + auditReport.audit.complained}</strong>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-black/40 border border-white/10">
+                    Unsubscribed: <strong>{auditReport.audit.unsubscribed}</strong>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-black/40 border border-white/10">
+                    Admin emails present in list: <strong>{auditReport.audit.adminRecordsPresent}</strong>
+                  </div>
                 </div>
               </div>
-
-              <form onSubmit={handleAddSubscriber} className="space-y-4 my-4">
-                <div>
-                  <label className="block text-xs font-mono uppercase tracking-wider text-zinc-400 mb-2">
-                    Email Address
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    value={newEmail}
-                    onChange={(e) => setNewEmail(e.target.value)}
-                    placeholder="user@example.com"
-                    className="w-full bg-black/60 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-amber-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-mono uppercase tracking-wider text-zinc-400 mb-2">
-                    Source Tag
-                  </label>
-                  <select
-                    value={newSource}
-                    onChange={(e) => setNewSource(e.target.value)}
-                    className="w-full bg-black/60 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-amber-500 cursor-pointer"
-                  >
-                    <option value="admin-manual">Admin Manual</option>
-                    <option value="registered-user">Registered User</option>
-                    <option value="homepage">Homepage</option>
-                    <option value="blog">Blog</option>
-                    <option value="courses">Courses</option>
-                  </select>
-                </div>
-
-                <div className="flex gap-3 justify-end pt-2">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => setShowAddModal(false)}
-                    disabled={isAdding}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    disabled={isAdding || !newEmail.trim()}
-                    className="bg-amber-500 hover:bg-amber-400 text-black font-semibold"
-                  >
-                    {isAdding ? (
-                      <span className="flex items-center gap-2">
-                        <Loader2 size={16} className="animate-spin" /> Adding...
-                      </span>
-                    ) : (
-                      "Add to Audience"
-                    )}
-                  </Button>
-                </div>
-              </form>
-            </motion.div>
+            )}
           </div>
-        )}
-      </AnimatePresence>
-
-      {/* 8. Delete Confirm Dialog */}
-      <ConfirmDialog
-        isOpen={!!confirmData}
-        onClose={() => setConfirmData(null)}
-        onConfirm={executeDelete}
-        title="Remove Subscriber?"
-        description={`Are you sure you want to remove ${confirmData?.email} from the audience?`}
-        variant="danger"
-        confirmText="Remove"
-      />
+        </div>
+      )}
     </div>
   );
 }

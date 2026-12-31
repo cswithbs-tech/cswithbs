@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import dbConnect from "@/lib/db";
 import User from "@/models/User";
+import Subscriber from "@/models/Subscriber";
 import bcrypt from "bcryptjs";
 import Setting from "@/models/Setting";
 import Notification from "@/models/Notification";
 import { getClientIp } from "@/lib/security";
 import { checkSharedRateLimit } from "@/lib/rate-limit";
+import { DEFAULT_SUBSCRIBER_TOPICS } from "@/lib/newsletter-config";
+import { createConfirmationToken } from "@/lib/newsletter-tokens";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -25,6 +28,7 @@ export async function POST(request: Request) {
     const email =
       typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
     const password = typeof body?.password === "string" ? body.password : "";
+    const newsletterOptIn = body?.newsletterOptIn === true;
 
     if (!name || !email || !password) {
       return NextResponse.json({ error: "Missing fields" }, { status: 400 });
@@ -72,6 +76,34 @@ export async function POST(request: Request) {
       emailVerified: false,
     });
 
+    // Optional unchecked newsletter opt-in creates a PENDING record only (never auto-confirmed)
+    if (newsletterOptIn) {
+      try {
+        const now = new Date();
+        const { tokenHash, expiresAt } = createConfirmationToken();
+        const existingSub = await Subscriber.findOne({ email }).lean();
+        if (!existingSub) {
+          await Subscriber.create({
+            email,
+            source: "registration",
+            active: false,
+            status: "pending",
+            topics: [...DEFAULT_SUBSCRIBER_TOPICS],
+            consentStatus: "none",
+            consentSource: "registration_checkbox",
+            consentEvidence: `signup_checkbox_checked@${now.toISOString()}`,
+            consentRequestedAt: now,
+            confirmTokenHash: tokenHash,
+            confirmTokenExpiresAt: expiresAt,
+            tokenVersion: 1,
+          });
+        }
+      } catch (subErr) {
+        // Registration must still succeed independently of newsletter record creation
+        console.error("Optional newsletter opt-in record failed:", subErr);
+      }
+    }
+
     try {
       await Notification.create({
         type: "PERSONAL",
@@ -85,7 +117,7 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json(
-      { message: "User created successfully" },
+      { message: "User created successfully", newsletterPending: newsletterOptIn },
       { status: 201 },
     );
   } catch (error) {

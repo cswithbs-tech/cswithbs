@@ -1,133 +1,217 @@
-import { NextResponse } from 'next/server';
-import dbConnect from '@/lib/db';
-import Subscriber from '@/models/Subscriber';
-import User from '@/models/User';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/app/api/auth/[...nextauth]/route';
-import { escapeRegex } from '@/lib/security';
+import mongoose from "mongoose";
+import { NextResponse } from "next/server";
+import dbConnect from "@/lib/db";
+import Subscriber from "@/models/Subscriber";
+import User from "@/models/User";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { escapeRegex } from "@/lib/security";
+import { isAdmin, isSuperAdmin } from "@/lib/authz";
+import { isValidEmail, normalizeEmail, sanitizeTopics } from "@/lib/newsletter-config";
+import { verifySameOriginRequest } from "@/lib/newsletter-security";
 
-export const dynamic = 'force-dynamic';
+export const dynamic = "force-dynamic";
+
+function parseSafeInt(raw: string | null, fallback: number, min: number, max: number): number {
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < min) return fallback;
+  return Math.min(parsed, max);
+}
+
+function deriveExclusionLabel(sub: Record<string, unknown>, adminEmails: Set<string>): string {
+  const email = normalizeEmail(sub.email);
+  if (adminEmails.has(email)) return "Admin account (excluded)";
+  const st = String(sub.status || "").toLowerCase();
+  const cs = String(sub.consentStatus || "").toLowerCase();
+  if (st === "complained") return "Spam complaint (suppressed)";
+  if (st === "bounced") return "Hard bounce (suppressed)";
+  if (st === "suppressed") return "Admin suppressed";
+  if (st === "unsubscribed" || sub.active === false) return "Unsubscribed";
+  if (cs === "legacy_unverified") return "Legacy unverified (needs review)";
+  if (st === "pending") return "Pending confirmation";
+  if (st === "confirmed" && (cs === "double_opt_in" || cs === "explicit")) return "";
+  return "Unverified consent";
+}
 
 export async function GET(request: Request) {
   try {
     const session = await getServerSession(authOptions);
-    const userRoles = (session?.user as any)?.roles || [];
-    const hasAdminRole = Array.isArray(userRoles)
-      ? userRoles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'admin', 'super_admin'].includes(r))
-      : ['admin', 'super_admin'].includes(userRoles);
-
-    if (!session || !hasAdminRole) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    if (!session || !isAdmin(session.user as { roles?: unknown; role?: unknown })) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
     await dbConnect();
 
     const { searchParams } = new URL(request.url);
-    const query = searchParams.get('q')?.trim();
-    const status = searchParams.get('status'); // 'all', 'active', 'inactive'
-    const source = searchParams.get('source'); // 'all', 'homepage', 'registered-user', etc.
-    const sortParam = searchParams.get('sort') || 'alpha_asc'; // 'alpha_asc' (default), 'alpha_desc', 'newest', 'oldest'
-    const isExport = searchParams.get('export') === 'true' || searchParams.get('all') === 'true';
+    const query = searchParams.get("q")?.trim();
+    const status = searchParams.get("status");
+    const source = searchParams.get("source");
+    const topic = searchParams.get("topic");
+    const consentFrom = searchParams.get("consentFrom");
+    const consentTo = searchParams.get("consentTo");
+    const sortParam = searchParams.get("sort") || "alpha_asc";
+    const isExport = searchParams.get("export") === "true" || searchParams.get("all") === "true";
 
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
-    const limit = Math.max(1, parseInt(searchParams.get('limit') || '10', 10));
+    const page = parseSafeInt(searchParams.get("page"), 1, 1, 10_000);
+    const limit = parseSafeInt(searchParams.get("limit"), 10, 1, 100);
 
-    // 1. Fetch all admin/super admin emails to guarantee they are never included in subscribers
     const adminUsers = await User.find(
-      { roles: { $in: ['ADMIN', 'SUPER_ADMIN'] } },
-      'email'
+      { roles: { $in: ["ADMIN", "SUPER_ADMIN", "admin", "super_admin"] } },
+      "email",
     ).lean();
-    const adminEmails = adminUsers.map((u: any) => (u.email || '').toLowerCase().trim()).filter(Boolean);
+    const adminEmailsList = adminUsers
+      .map((u) => normalizeEmail((u as { email?: string }).email))
+      .filter(Boolean);
+    const adminEmailSet = new Set(adminEmailsList);
 
-    // Build filter
-    const filter: any = {};
+    const andConditions: Record<string, unknown>[] = [];
+    if (adminEmailsList.length > 0) {
+      andConditions.push({ email: { $nin: adminEmailsList } });
+    }
     if (query) {
-      filter.email = { $regex: escapeRegex(query.slice(0, 100)), $options: 'i' };
+      andConditions.push({
+        email: { $regex: escapeRegex(query.slice(0, 100)), $options: "i" },
+      });
     }
-    if (status === 'active') {
-      filter.active = { $ne: false };
-    } else if (status === 'inactive') {
-      filter.active = false;
+    if (source && source !== "all") {
+      andConditions.push({ source });
     }
-    if (source && source !== 'all') {
-      filter.source = source;
+    if (topic && topic !== "all") {
+      andConditions.push({ topics: topic.trim().toLowerCase() });
     }
 
-    // Always exclude admins and super admins
-    if (adminEmails.length > 0) {
-      if (filter.email) {
-        filter.$and = [
-          { email: filter.email },
-          { email: { $nin: adminEmails } },
-        ];
-        delete filter.email;
-      } else {
-        filter.email = { $nin: adminEmails };
+    if (consentFrom || consentTo) {
+      const range: Record<string, Date> = {};
+      if (consentFrom) {
+        const d = new Date(consentFrom);
+        if (!Number.isNaN(d.getTime())) range.$gte = d;
+      }
+      if (consentTo) {
+        const d = new Date(consentTo);
+        if (!Number.isNaN(d.getTime())) range.$lte = d;
+      }
+      if (Object.keys(range).length > 0) {
+        andConditions.push({
+          $or: [{ confirmedAt: range }, { consentRequestedAt: range }],
+        });
       }
     }
 
-    // Determine sort order (Alphabetical A-Z by default)
-    let sortQuery: any = { email: 1 };
-    if (sortParam === 'alpha_desc') {
-      sortQuery = { email: -1 };
-    } else if (sortParam === 'newest') {
-      sortQuery = { createdAt: -1 };
-    } else if (sortParam === 'oldest') {
-      sortQuery = { createdAt: 1 };
-    } else {
-      sortQuery = { email: 1 };
+    if (status && status !== "all") {
+      if (status === "confirmed" || status === "active") {
+        andConditions.push({
+          status: "confirmed",
+          active: true,
+          consentStatus: { $in: ["double_opt_in", "explicit"] },
+        });
+      } else if (status === "legacy_unverified") {
+        andConditions.push({ consentStatus: "legacy_unverified" });
+      } else if (status === "inactive") {
+        andConditions.push({
+          $or: [
+            { active: false },
+            { status: { $in: ["unsubscribed", "bounced", "complained", "suppressed", "pending"] } },
+          ],
+        });
+      } else if (
+        ["pending", "unsubscribed", "bounced", "complained", "suppressed"].includes(status)
+      ) {
+        andConditions.push({ status });
+      }
     }
 
-    // Export mode: return raw array without pagination
+    const filter = andConditions.length > 0 ? { $and: andConditions } : {};
+    const baseAdminExclusion =
+      adminEmailsList.length > 0 ? { email: { $nin: adminEmailsList } } : {};
+
+    let sortQuery: Record<string, 1 | -1> = { email: 1 };
+    if (sortParam === "alpha_desc") sortQuery = { email: -1 };
+    else if (sortParam === "newest") sortQuery = { createdAt: -1 };
+    else if (sortParam === "oldest") sortQuery = { createdAt: 1 };
+
     if (isExport) {
-      const allSubscribers = await Subscriber.find(filter)
-        .collation({ locale: 'en', strength: 2 })
+      const exported = await Subscriber.find(filter)
+        .collation({ locale: "en", strength: 2 })
         .sort(sortQuery)
+        .limit(5000)
         .lean();
-      return NextResponse.json(allSubscribers);
+      return NextResponse.json(exported);
     }
 
-    const baseAdminExclusion = adminEmails.length > 0 ? { email: { $nin: adminEmails } } : {};
-
-    // Paginated fetch & stats in parallel
     const [
       subscribers,
       filteredCount,
       totalCount,
-      activeCount,
-      inactiveCount,
+      confirmedCount,
+      pendingCount,
+      unsubscribedCount,
+      suppressedCount,
+      legacyCount,
       totalRegisteredUsers,
     ] = await Promise.all([
       Subscriber.find(filter)
-        .collation({ locale: 'en', strength: 2 })
+        .collation({ locale: "en", strength: 2 })
         .sort(sortQuery)
         .skip((page - 1) * limit)
         .limit(limit)
         .lean(),
       Subscriber.countDocuments(filter),
       Subscriber.countDocuments(baseAdminExclusion),
-      Subscriber.countDocuments({ ...baseAdminExclusion, active: { $ne: false } }),
-      Subscriber.countDocuments({ ...baseAdminExclusion, active: false }),
+      Subscriber.countDocuments({
+        ...baseAdminExclusion,
+        status: "confirmed",
+        active: true,
+        consentStatus: { $in: ["double_opt_in", "explicit"] },
+      }),
+      Subscriber.countDocuments({
+        ...baseAdminExclusion,
+        status: "pending",
+        consentStatus: { $ne: "legacy_unverified" },
+      }),
+      Subscriber.countDocuments({
+        ...baseAdminExclusion,
+        status: "unsubscribed",
+      }),
+      Subscriber.countDocuments({
+        ...baseAdminExclusion,
+        status: { $in: ["bounced", "complained", "suppressed"] },
+      }),
+      Subscriber.countDocuments({
+        ...baseAdminExclusion,
+        consentStatus: "legacy_unverified",
+      }),
       User.countDocuments({}),
     ]);
 
-    const totalPages = Math.ceil(filteredCount / limit) || 1;
+    const enriched = subscribers.map((s) => {
+      const row = s as Record<string, unknown>;
+      return {
+        ...row,
+        exclusionReason: deriveExclusionLabel(row, adminEmailSet),
+      };
+    });
 
     return NextResponse.json({
-      subscribers,
+      subscribers: enriched,
       pagination: {
         page,
         limit,
         total: filteredCount,
-        totalPages,
+        totalPages: Math.max(1, Math.ceil(filteredCount / limit)),
       },
       stats: {
         total: totalCount,
-        active: activeCount,
-        inactive: inactiveCount,
+        active: confirmedCount,
+        confirmed: confirmedCount,
+        pending: pendingCount,
+        unsubscribed: unsubscribedCount,
+        suppressed: suppressedCount,
+        legacyUnverified: legacyCount,
+        inactive: Math.max(0, totalCount - confirmedCount),
         registeredUsers: totalRegisteredUsers,
-        adminUsers: adminEmails.length,
-        studentUsers: Math.max(0, totalRegisteredUsers - adminEmails.length),
+        adminUsers: adminEmailsList.length,
+        studentUsers: Math.max(0, totalRegisteredUsers - adminEmailsList.length),
       },
     });
   } catch (error) {
@@ -138,37 +222,64 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const originCheck = verifySameOriginRequest(request);
+    if (!originCheck.ok) {
+      return NextResponse.json({ error: originCheck.error }, { status: 403 });
+    }
     const session = await getServerSession(authOptions);
-    const userRoles = (session?.user as any)?.roles || [];
-    const hasAdminRole = Array.isArray(userRoles)
-      ? userRoles.some((r: string) => ['ADMIN', 'SUPER_ADMIN', 'admin', 'super_admin'].includes(r))
-      : ['admin', 'super_admin'].includes(userRoles);
-    if (!session || !hasAdminRole) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    if (!session || !isSuperAdmin(session.user as { roles?: unknown; role?: unknown })) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
-    const { email, source } = await request.json();
-    if (!email || !email.includes('@')) {
-      return NextResponse.json({ error: 'Invalid email address' }, { status: 400 });
+    const body = await request.json().catch(() => ({}));
+    const cleanEmail = normalizeEmail(body?.email);
+    if (!isValidEmail(cleanEmail)) {
+      return NextResponse.json({ error: "Invalid email address" }, { status: 400 });
     }
 
     await dbConnect();
-    const cleanEmail = email.trim().toLowerCase();
 
     const existing = await Subscriber.findOne({ email: cleanEmail });
     if (existing) {
-      existing.active = true;
-      await existing.save();
-      return NextResponse.json({ message: 'Subscriber reactivated', subscriber: existing });
+      // Never silently reactivate unsubscribed, bounced, complained, or suppressed records!
+      return NextResponse.json(
+        {
+          error: `Record already exists with status '${existing.status}'. Existing opt-outs and suppressions cannot be silently reactivated.`,
+          subscriber: existing,
+        },
+        { status: 409 },
+      );
     }
+
+    const explicitConsentConfirmed = body?.explicitConsentConfirmed === true;
+    const now = new Date();
+    const topics = sanitizeTopics(body?.topics);
 
     const newSub = await Subscriber.create({
       email: cleanEmail,
-      source: source || 'admin-manual',
-      active: true,
+      source: String(body?.source || "admin-manual").trim().slice(0, 60),
+      active: explicitConsentConfirmed,
+      status: explicitConsentConfirmed ? "confirmed" : "pending",
+      consentStatus: explicitConsentConfirmed ? "explicit" : "none",
+      consentSource: "admin_manual",
+      consentEvidence: explicitConsentConfirmed
+        ? `admin_attested:${normalizeEmail(session.user?.email)}@${now.toISOString()}`
+        : `admin_added_pending:${normalizeEmail(session.user?.email)}@${now.toISOString()}`,
+      consentRequestedAt: now,
+      confirmedAt: explicitConsentConfirmed ? now : null,
+      topics: topics.length > 0 ? topics : ["digest", "courses", "announcements"],
+      tokenVersion: 1,
     });
 
-    return NextResponse.json({ message: 'Subscriber added', subscriber: newSub }, { status: 201 });
+    return NextResponse.json(
+      {
+        message: explicitConsentConfirmed
+          ? "Subscriber added with attested explicit consent."
+          : "Subscriber added as pending confirmation (not eligible to receive broadcasts until confirmed).",
+        subscriber: newSub,
+      },
+      { status: 201 },
+    );
   } catch (error) {
     console.error("Create subscriber error:", error);
     return NextResponse.json({ error: "Failed to add subscriber" }, { status: 500 });
@@ -177,29 +288,66 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
+    const originCheck = verifySameOriginRequest(request);
+    if (!originCheck.ok) {
+      return NextResponse.json({ error: originCheck.error }, { status: 403 });
+    }
     const session = await getServerSession(authOptions);
-    const userRoles = (session?.user as any)?.roles || [];
-    const hasAdminRole = Array.isArray(userRoles)
-      ? userRoles.some((r: string) => ['ADMIN', 'SUPER_ADMIN', 'admin', 'super_admin'].includes(r))
-      : ['admin', 'super_admin'].includes(userRoles);
-    if (!session || !hasAdminRole) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    if (!session || !isSuperAdmin(session.user as { roles?: unknown; role?: unknown })) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
-    const { id, active } = await request.json();
-    if (!id) {
-      return NextResponse.json({ error: 'Subscriber ID is required' }, { status: 400 });
+    const body = await request.json().catch(() => ({}));
+    const id = typeof body?.id === "string" ? body.id.trim() : "";
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "Valid subscriber ID is required" }, { status: 400 });
     }
 
     await dbConnect();
-    const updated = await Subscriber.findByIdAndUpdate(
-      id,
-      { active: Boolean(active) },
-      { new: true }
-    );
+    const existing = await Subscriber.findById(id);
+    if (!existing) {
+      return NextResponse.json({ error: "Subscriber not found" }, { status: 404 });
+    }
 
-    return NextResponse.json(updated);
-  } catch (error: any) {
+    const curStatus = String(existing.status || "").toLowerCase();
+    const wantsSuppress = body?.action === "suppress" || body?.active === false;
+    const wantsReactivate = body?.active === true && body?.action !== "suppress";
+
+    if (wantsReactivate) {
+      // Never allow admin toggle to wipe out bounce/complaint/unsubscribed protections silently
+      if (["complained", "bounced", "unsubscribed", "suppressed"].includes(curStatus)) {
+        return NextResponse.json(
+          {
+            error: `Cannot reactivate a '${curStatus}' subscriber. Opt-outs, bounces, and complaints are preserved for compliance.`,
+          },
+          { status: 409 },
+        );
+      }
+      return NextResponse.json(
+        {
+          error:
+            "Subscribers must confirm via double opt-in link before becoming eligible.",
+        },
+        { status: 409 },
+      );
+    }
+
+    if (wantsSuppress) {
+      existing.active = false;
+      if (curStatus !== "complained" && curStatus !== "bounced") {
+        existing.status = "suppressed";
+        existing.suppressionReason = "admin_suppressed";
+      }
+      existing.suppressedAt = existing.suppressedAt || new Date();
+    }
+
+    if (Array.isArray(body?.topics)) {
+      existing.topics = sanitizeTopics(body.topics);
+    }
+
+    await existing.save();
+    return NextResponse.json(existing);
+  } catch (error) {
     console.error("Update subscriber error:", error);
     return NextResponse.json({ error: "Failed to update subscriber" }, { status: 500 });
   }
@@ -207,26 +355,39 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
+    const originCheck = verifySameOriginRequest(request);
+    if (!originCheck.ok) {
+      return NextResponse.json({ error: originCheck.error }, { status: 403 });
+    }
     const session = await getServerSession(authOptions);
-    const userRoles = (session?.user as any)?.roles || [];
-
-    const hasAdminRole = Array.isArray(userRoles)
-      ? userRoles.some((r: string) => ['ADMIN', 'SUPER_ADMIN', 'admin', 'super_admin'].includes(r))
-      : ['admin', 'super_admin'].includes(userRoles);
-    if (!session || !hasAdminRole) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    if (!session || !isSuperAdmin(session.user as { roles?: unknown; role?: unknown })) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
     const { searchParams } = new URL(request.url);
-    const id = searchParams.get('id');
-
-    if (!id) {
-      return NextResponse.json({ error: 'Subscriber ID is required' }, { status: 400 });
+    const id = searchParams.get("id")?.trim() || "";
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json({ error: "Valid subscriber ID is required" }, { status: 400 });
     }
 
     await dbConnect();
-    await Subscriber.findByIdAndDelete(id);
+    const existing = await Subscriber.findById(id);
+    if (!existing) {
+      return NextResponse.json({ error: "Subscriber not found" }, { status: 404 });
+    }
 
+    // Preserve compliance record if bounced/complained/unsubscribed
+    if (["complained", "bounced", "unsubscribed"].includes(String(existing.status || ""))) {
+      return NextResponse.json(
+        {
+          error:
+            "Opt-out, bounce, and complaint records are retained to prevent accidental re-sending.",
+        },
+        { status: 409 },
+      );
+    }
+
+    await Subscriber.findByIdAndDelete(id);
     return NextResponse.json({ message: "Subscriber removed" });
   } catch (error) {
     console.error("Delete subscriber error:", error);
