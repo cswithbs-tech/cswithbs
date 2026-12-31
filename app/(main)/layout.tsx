@@ -2,6 +2,7 @@ import { Header } from "../components/Header";
 import { Footer } from "../components/Footer";
 import { FeedbackCard } from "../components/ui/FeedbackCard";
 import { WelcomeModal } from "../components/WelcomeModal";
+import { NewsletterOptInPrompt } from "../components/NewsletterOptInPrompt";
 
 export default function MainLayout({
   children,
@@ -17,6 +18,7 @@ export default function MainLayout({
       <Footer />
       <FeedbackCard />
       <WelcomeModal />
+      <NewsletterOptInPrompt />
     </>
   );
 }
