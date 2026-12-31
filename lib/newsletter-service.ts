@@ -354,6 +354,122 @@ export async function releaseOperationQuotaOnce(params: {
   return true;
 }
 
+/**
+ * Reconciles held accepted provider IDs against live provider usage IDs.
+ * - Matches by EXACT provider message ID only (never aggregate counts!).
+ * - Settles each ID AT MOST ONCE per daily and monthly bucket independently using atomic guards.
+ * - Never frees `unknown` holds simply because time passed.
+ * - Handles UTC day/month rollover cleanly (only decrements the bucket key the op belongs to).
+ */
+export async function reconcileAcceptedReservations(
+  usage: { sentTodayIds?: string[]; sentThisMonthIds?: string[] },
+  now: Date = new Date(),
+): Promise<{ settledDayCount: number; settledMonthCount: number }> {
+  const todayBucketKey = `day:${getUtcDateKey(now)}`;
+  const monthBucketKey = `month:${getUtcMonthKey(now)}`;
+  const todayIdSet = new Set((usage.sentTodayIds || []).filter(Boolean));
+  const monthIdSet = new Set((usage.sentThisMonthIds || []).filter(Boolean));
+
+  if (todayIdSet.size === 0 && monthIdSet.size === 0) {
+    return { settledDayCount: 0, settledMonthCount: 0 };
+  }
+
+  const ops = await NewsletterOperation.find({
+    reservationState: "accepted_held",
+    acceptedProviderIds: { $exists: true, $ne: [] },
+    $or: [
+      { reservationDayKey: todayBucketKey },
+      { reservationMonthKey: monthBucketKey },
+    ],
+  })
+    .select(
+      "_id reservedCount reservationReleasedCount reservationUnknownCount reservationDayKey reservationMonthKey acceptedProviderIds reconciledDayProviderIds reconciledMonthProviderIds",
+    )
+    .limit(100)
+    .lean();
+
+  let settledDayCount = 0;
+  let settledMonthCount = 0;
+
+  for (const raw of ops) {
+    const op = raw as {
+      _id: mongoose.Types.ObjectId;
+      reservedCount?: number;
+      reservationReleasedCount?: number;
+      reservationUnknownCount?: number;
+      reservationDayKey?: string;
+      reservationMonthKey?: string;
+      acceptedProviderIds?: string[];
+      reconciledDayProviderIds?: string[];
+      reconciledMonthProviderIds?: string[];
+    };
+
+    const acceptedIds = Array.isArray(op.acceptedProviderIds) ? op.acceptedProviderIds : [];
+    const alreadyDay = new Set(Array.isArray(op.reconciledDayProviderIds) ? op.reconciledDayProviderIds : []);
+    const alreadyMonth = new Set(Array.isArray(op.reconciledMonthProviderIds) ? op.reconciledMonthProviderIds : []);
+
+    // Settle matching IDs for TODAY's bucket atomically, one ID guard at a time (double-reconciliation proof!)
+    let opDaySettled = 0;
+    if (op.reservationDayKey === todayBucketKey && todayIdSet.size > 0) {
+      for (const pid of acceptedIds) {
+        if (!pid || alreadyDay.has(pid) || !todayIdSet.has(pid)) continue;
+        const claimed = await NewsletterOperation.updateOne(
+          { _id: op._id, reconciledDayProviderIds: { $ne: pid } },
+          { $addToSet: { reconciledDayProviderIds: pid, reconciledProviderIds: pid } },
+        );
+        if (claimed.modifiedCount > 0) {
+          opDaySettled += 1;
+        }
+      }
+      if (opDaySettled > 0) {
+        await NewsletterQuotaBucket.updateOne(
+          { key: todayBucketKey, reservedCount: { $gte: opDaySettled } },
+          { $inc: { reservedCount: -opDaySettled }, $set: { updatedAt: now } },
+        );
+        settledDayCount += opDaySettled;
+      }
+    }
+
+    // Settle matching IDs for THIS MONTH's bucket atomically (independent of day rollover!)
+    let opMonthSettled = 0;
+    if (op.reservationMonthKey === monthBucketKey && monthIdSet.size > 0) {
+      for (const pid of acceptedIds) {
+        if (!pid || alreadyMonth.has(pid) || !monthIdSet.has(pid)) continue;
+        const claimed = await NewsletterOperation.updateOne(
+          { _id: op._id, reconciledMonthProviderIds: { $ne: pid } },
+          { $addToSet: { reconciledMonthProviderIds: pid, reconciledProviderIds: pid } },
+        );
+        if (claimed.modifiedCount > 0) {
+          opMonthSettled += 1;
+        }
+      }
+      if (opMonthSettled > 0) {
+        await NewsletterQuotaBucket.updateOne(
+          { key: monthBucketKey, reservedCount: { $gte: opMonthSettled } },
+          { $inc: { reservedCount: -opMonthSettled }, $set: { updatedAt: now } },
+        );
+        settledMonthCount += opMonthSettled;
+      }
+    }
+
+    // Mark operation `released` ONLY when all accepted IDs are reconciled in the month bucket AND no unknown holds remain
+    const freshMonthCount = alreadyMonth.size + opMonthSettled;
+    const unknownCount = Number(op.reservationUnknownCount || 0);
+    if (
+      acceptedIds.length > 0 &&
+      freshMonthCount >= acceptedIds.length &&
+      unknownCount === 0
+    ) {
+      await NewsletterOperation.updateOne(
+        { _id: op._id, reservationState: "accepted_held" },
+        { $set: { reservationState: "released" } },
+      );
+    }
+  }
+
+  return { settledDayCount, settledMonthCount };
+}
+
 export async function getNewsletterQuotaSummary(params?: {
   quotaFetcher?: QuotaFetcher;
   now?: Date;
@@ -362,10 +478,13 @@ export async function getNewsletterQuotaSummary(params?: {
   const fetcher: QuotaFetcher =
     params?.quotaFetcher || ((ts) => fetchResendUsage(resend, ts));
 
-  const [usage, reservations] = await Promise.all([
-    fetcher(now),
-    getActiveReservations(now),
-  ]);
+  const usage = await fetcher(now);
+  if (usage.ok) {
+    // Reconcile exact provider-ID overlap BEFORE reading bucket balances so
+    // dashboard display and reservation checks share the exact same accounting with ZERO double-counting!
+    await reconcileAcceptedReservations(usage, now);
+  }
+  const reservations = await getActiveReservations(now);
 
   return computeQuotaSummary({
     usage,
@@ -921,6 +1040,8 @@ export interface OperationRecord {
   batchLimit: number;
   reservedCount: number;
   reservationReleasedCount?: number;
+  reservationUnknownCount?: number;
+  acceptedProviderIds?: string[];
   reservationDayKey?: string;
   reservationState?: "none" | "reserved" | "accepted_held" | "unknown_held" | "released";
   reservationDateKey: string;
@@ -1651,11 +1772,13 @@ export async function runCampaignDispatchWithStore(params: {
         remainingCount: summary.remaining,
         summary,
       };
-      // KEEP accepted slot charged until provider usage catches up (prevents overbooking on stale usage lag!)
+      // KEEP accepted slot charged WITH exact providerMessageId until provider usage lists that exact ID!
       await params.store.updateOperation(params.campaignId, params.operationId, {
         status: "completed",
         result,
         reservedCount: 1,
+        acceptedProviderIds: [sendRes.id],
+        reservationUnknownCount: 0,
         reservationState: "accepted_held",
         expiresAt: null,
       });
@@ -2021,6 +2144,7 @@ export async function runCampaignDispatchWithStore(params: {
     let failedThisRun = 0;
     let pauseReason = "";
     const acceptedEmails: string[] = [];
+    const acceptedProviderIds: string[] = [];
 
     try {
       const batchRes = await params.transport.sendBatch(messages, { idempotencyKey });
@@ -2038,6 +2162,7 @@ export async function runCampaignDispatchWithStore(params: {
           });
           if (updated) {
             acceptedEmails.push(target.emailNormalized);
+            acceptedProviderIds.push(String(outcome.id));
             sentThisRun += 1;
             if (params.store.reconcileUnmatchedWebhooks) {
               await params.store.reconcileUnmatchedWebhooks(
@@ -2141,6 +2266,8 @@ export async function runCampaignDispatchWithStore(params: {
       status: nextStatus === "paused" ? "paused" : "completed",
       result,
       reservedCount: heldCount,
+      acceptedProviderIds,
+      reservationUnknownCount: unknownThisRun,
       reservationState:
         unknownThisRun > 0
           ? "unknown_held"
@@ -2711,9 +2838,11 @@ export async function sendNewsletterTest(params: {
   });
 
   let providerAccepted = 0;
-  let providerFailed = 0;
+  let providerRejected = 0;
+  let providerUnknown = 0;
   let providerErrorMsg = "";
   let providerThrew = false;
+  const acceptedProviderIds: string[] = [];
 
   try {
     const idempotencyKey = buildDeterministicIdempotencyKey(
@@ -2725,41 +2854,60 @@ export async function sendNewsletterTest(params: {
         ? { results: [await transport.sendSingle(messages[0], { idempotencyKey })] }
         : await transport.sendBatch(messages, { idempotencyKey });
 
-    providerAccepted = sendRes.results.filter((r) => Boolean(r.id)).length;
-    providerFailed = sendRes.results.length - providerAccepted;
-    providerErrorMsg = sendRes.results[0]?.error || "Failed to send test email.";
+    // Missing/truncated/ambiguous entries (no id, or non-retryable error) MUST be held as unknown!
+    for (let i = 0; i < messages.length; i++) {
+      const entry = sendRes.results[i];
+      if (entry?.id) {
+        providerAccepted += 1;
+        acceptedProviderIds.push(String(entry.id));
+      } else if (entry?.error && isRetryableProviderError(entry.error)) {
+        providerRejected += 1;
+        if (!providerErrorMsg) providerErrorMsg = entry.error;
+      } else {
+        providerUnknown += 1;
+        if (!providerErrorMsg) {
+          providerErrorMsg = entry?.error || "Provider returned missing or ambiguous result.";
+        }
+      }
+    }
   } catch (err) {
     providerThrew = true;
+    providerUnknown = messages.length;
     providerErrorMsg = err instanceof Error ? err.message : "Test send timed out.";
   }
 
-  // Distinguish provider acceptance/timeout from local persistence failures:
-  // - If provider timed out (thrown), KEEP reservation held (`unknown_held`).
-  // - If provider accepted slots, KEEP accepted slots held (`accepted_held`) through provider lag!
-  // - Only release slots confirmed NOT accepted by the provider.
-  if (!providerThrew && providerAccepted === 0 && providerFailed > 0) {
-    await releaseOperationQuotaOnce({
-      campaignId: params.campaignId,
-      operationId: params.operationId,
-      dayKey: reservation.dayKey,
-      monthKey: reservation.monthKey,
-      count: targets.length,
-    });
-  } else if (!providerThrew && providerFailed > 0 && providerAccepted > 0) {
-    await releaseSharedQuota(reservation.dayKey, reservation.monthKey, providerFailed);
+  // Only release slots PROVEN explicitly rejected by the provider.
+  // Keep `accepted` AND `unknown` slots charged conservatively!
+  if (!providerThrew && providerRejected > 0) {
+    if (providerAccepted === 0 && providerUnknown === 0) {
+      await releaseOperationQuotaOnce({
+        campaignId: params.campaignId,
+        operationId: params.operationId,
+        dayKey: reservation.dayKey,
+        monthKey: reservation.monthKey,
+        count: providerRejected,
+      });
+    } else {
+      await releaseSharedQuota(reservation.dayKey, reservation.monthKey, providerRejected);
+    }
   }
+
+  const hasUnknown = providerThrew || providerUnknown > 0;
+  const heldCount = providerAccepted + providerUnknown;
 
   const result = providerThrew
     ? { isTest: true, unknown: true, error: providerErrorMsg }
     : {
         isTest: true,
         acceptedCount: providerAccepted,
+        rejectedCount: providerRejected,
+        unknownCount: providerUnknown,
         recipientCount: targets.length,
         recipients: targets,
         message:
           providerAccepted === targets.length
             ? `Internal test sent to ${providerAccepted} verified team member(s). Campaign progress was NOT changed.`
-            : `Test partially accepted (${providerAccepted}/${targets.length}).`,
+            : `Test result: ${providerAccepted} accepted, ${providerUnknown} unknown (held), ${providerRejected} rejected.`,
       };
 
   try {
@@ -2767,10 +2915,12 @@ export async function sendNewsletterTest(params: {
       { campaignId: campaignObjId, operationId: params.operationId },
       {
         $set: {
-          status: providerThrew ? "paused" : providerAccepted > 0 ? "completed" : "failed",
+          status: hasUnknown ? "paused" : providerAccepted > 0 ? "completed" : "failed",
           result,
-          reservedCount: providerThrew ? targets.length : providerAccepted,
-          reservationState: providerThrew
+          reservedCount: heldCount,
+          acceptedProviderIds,
+          reservationUnknownCount: providerUnknown,
+          reservationState: hasUnknown
             ? "unknown_held"
             : providerAccepted > 0
               ? "accepted_held"
@@ -2789,7 +2939,7 @@ export async function sendNewsletterTest(params: {
     };
   }
 
-  if (providerThrew) {
+  if (hasUnknown) {
     return { ok: false, error: providerErrorMsg, code: "OUTCOME_UNKNOWN", status: 502 };
   }
   if (providerAccepted === 0) {

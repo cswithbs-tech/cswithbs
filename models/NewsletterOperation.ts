@@ -46,6 +46,26 @@ const NewsletterOperationSchema = new Schema(
       enum: ["none", "reserved", "accepted_held", "unknown_held", "released"],
       default: "none",
     },
+    acceptedProviderIds: {
+      type: [String],
+      default: () => [],
+    },
+    reconciledProviderIds: {
+      type: [String],
+      default: () => [],
+    },
+    reconciledDayProviderIds: {
+      type: [String],
+      default: () => [],
+    },
+    reconciledMonthProviderIds: {
+      type: [String],
+      default: () => [],
+    },
+    reservationUnknownCount: {
+      type: Number,
+      default: 0,
+    },
     reservationDateKey: {
       type: String, // YYYY-MM-DD (UTC)
       default: "",

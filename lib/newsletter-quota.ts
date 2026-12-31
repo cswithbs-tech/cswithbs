@@ -11,6 +11,8 @@ export interface ProviderUsageSnapshot {
   sentToday: number;
   receivedToday: number;
   sentThisMonth: number;
+  sentTodayIds?: string[];
+  sentThisMonthIds?: string[];
   fetchedAt: string;
   recentActivity: Array<{
     id: string;
@@ -263,8 +265,12 @@ export async function fetchResendUsage(
       }
     }
 
-    const sentToday = allSent.filter((item) => item.created_at?.startsWith(todayKey)).length;
-    const sentThisMonth = allSent.filter((item) => item.created_at?.startsWith(monthKey)).length;
+    const sentTodayItems = allSent.filter((item) => item.created_at?.startsWith(todayKey));
+    const sentThisMonthItems = allSent.filter((item) => item.created_at?.startsWith(monthKey));
+    const sentToday = sentTodayItems.length;
+    const sentThisMonth = sentThisMonthItems.length;
+    const sentTodayIds = sentTodayItems.map((item) => String(item.id || "")).filter(Boolean);
+    const sentThisMonthIds = sentThisMonthItems.map((item) => String(item.id || "")).filter(Boolean);
 
     const recentActivity = allSent.slice(0, 15).map((item) => ({
       id: item.id || "",
@@ -281,6 +287,8 @@ export async function fetchResendUsage(
       sentToday,
       receivedToday,
       sentThisMonth,
+      sentTodayIds,
+      sentThisMonthIds,
       fetchedAt: now.toISOString(),
       recentActivity,
     };

@@ -11,6 +11,8 @@ import {
   approveNewsletterCampaign,
   createMongooseDispatchStore,
   createNewsletterDraft,
+  getNewsletterQuotaSummary,
+  reconcileAcceptedReservations,
   reconcileUnmatchedWebhooksForMessage,
   runCampaignDispatchWithStore,
   sendNewsletterTest,
@@ -479,6 +481,151 @@ async function main() {
         "unmatched",
         "event must stay unmatched when delivery row cannot be updated",
       );
+    });
+
+    // -------------------------------------------------------------------------
+    // TEST 5: Exact provider-ID quota reconciliation (zero double-counting!)
+    // Limit=100, reserve=20, 30 accepted -> 50 before, 50 partial, 50 caught up, 45 with 5 unrelated!
+    // -------------------------------------------------------------------------
+    await test("Mongo: exact provider-ID reconciliation keeps capacity at 50 -> 50 -> 50 -> 45, plus missing-ID test holds unknown", async () => {
+      await Promise.all([
+        NewsletterQuotaBucket.deleteMany({}),
+        NewsletterOperation.deleteMany({}),
+        Subscriber.deleteMany({}),
+      ]);
+
+      const now = new Date("2026-12-31T10:00:00.000Z");
+      const dayKey = "day:2026-12-31";
+      const monthKey = "month:2026-12";
+      const thirtyIds = Array.from({ length: 30 }, (_, i) => `pid_exact_${i + 1}`);
+
+      await NewsletterQuotaBucket.insertMany([
+        { key: dayKey, reservedCount: 30 },
+        { key: monthKey, reservedCount: 30 },
+      ]);
+      const campDoc = await Newsletter.create({ subject: "Quota Exact Test", content: "<p>Hi</p>" });
+      await NewsletterOperation.create({
+        campaignId: campDoc._id,
+        operationId: "op_exact_30",
+        mode: "broadcast",
+        reservedCount: 30,
+        acceptedProviderIds: thirtyIds,
+        reservationDayKey: dayKey,
+        reservationMonthKey: monthKey,
+        reservationDateKey: "2026-12-31",
+        reservationState: "accepted_held",
+        status: "completed",
+      });
+
+      // 1. Before Resend lists any of the 30 IDs -> safeCapacity = 100 - 20 - 30 = 50
+      const qBefore = await getNewsletterQuotaSummary({
+        now,
+        quotaFetcher: async (ts) => ({
+          ok: true,
+          sentToday: 0,
+          receivedToday: 0,
+          sentThisMonth: 0,
+          sentTodayIds: [],
+          sentThisMonthIds: [],
+          fetchedAt: ts.toISOString(),
+          recentActivity: [],
+        }),
+      });
+      assert.equal(qBefore.safeCapacity, 50);
+      assert.equal(qBefore.reservedToday, 30);
+
+      // 2. Partial overlap: 10 of 30 IDs appear -> safeCapacity STILL 50 (10 provider + 20 held)
+      const qPartial = await getNewsletterQuotaSummary({
+        now,
+        quotaFetcher: async (ts) => ({
+          ok: true,
+          sentToday: 10,
+          receivedToday: 0,
+          sentThisMonth: 10,
+          sentTodayIds: thirtyIds.slice(0, 10),
+          sentThisMonthIds: thirtyIds.slice(0, 10),
+          fetchedAt: ts.toISOString(),
+          recentActivity: [],
+        }),
+      });
+      assert.equal(qPartial.safeCapacity, 50);
+      assert.equal(qPartial.reservedToday, 20);
+      assert.equal(qPartial.reservedThisMonth, 20);
+
+      // 3. Full catch-up + concurrent double reconciliation -> safeCapacity STILL 50 (30 provider + 0 held)
+      const fullFetcher = async (ts: Date) => ({
+        ok: true as const,
+        sentToday: 30,
+        receivedToday: 0,
+        sentThisMonth: 30,
+        sentTodayIds: thirtyIds,
+        sentThisMonthIds: thirtyIds,
+        fetchedAt: ts.toISOString(),
+        recentActivity: [],
+      });
+      const [qFullA, qFullB] = await Promise.all([
+        getNewsletterQuotaSummary({ now, quotaFetcher: fullFetcher }),
+        getNewsletterQuotaSummary({ now, quotaFetcher: fullFetcher }),
+      ]);
+      assert.equal(qFullA.safeCapacity, 50);
+      assert.equal(qFullB.safeCapacity, 50);
+      assert.equal(qFullA.reservedToday, 0);
+      assert.equal(qFullA.reservedThisMonth, 0);
+
+      // Re-running reconcile must be a complete no-op
+      const noop = await reconcileAcceptedReservations(
+        { sentTodayIds: thirtyIds, sentThisMonthIds: thirtyIds },
+        now,
+      );
+      assert.equal(noop.settledDayCount, 0);
+      assert.equal(noop.settledMonthCount, 0);
+
+      // 4. Five unrelated site emails also appear -> safeCapacity = 100 - 20 - 35 = 45
+      const qUnrelated = await getNewsletterQuotaSummary({
+        now,
+        quotaFetcher: async (ts) => ({
+          ok: true,
+          sentToday: 35,
+          receivedToday: 0,
+          sentThisMonth: 35,
+          sentTodayIds: [...thirtyIds, "u1", "u2", "u3", "u4", "u5"],
+          sentThisMonthIds: [...thirtyIds, "u1", "u2", "u3", "u4", "u5"],
+          fetchedAt: ts.toISOString(),
+          recentActivity: [],
+        }),
+      });
+      assert.equal(qUnrelated.safeCapacity, 45);
+
+      // 5. Test send returning missing ID (no explicit error) MUST hold as unknown_held
+      const missingIdTransport: MailTransport = {
+        async sendBatch() { return { results: [{}] }; },
+        async sendSingle() { return {}; },
+      };
+      const testUnk = await sendNewsletterTest({
+        campaignId: String(campDoc._id),
+        operationId: "op_test_missing_id",
+        actorEmail: "admin-test@cswithbs.com",
+        recipientEmails: ["admin-test@cswithbs.com"],
+        toAllAdmins: false,
+        transport: missingIdTransport,
+        now,
+        quotaFetcher: async (ts) => ({
+          ok: true,
+          sentToday: 35,
+          receivedToday: 0,
+          sentThisMonth: 35,
+          sentTodayIds: [...thirtyIds, "u1", "u2", "u3", "u4", "u5"],
+          sentThisMonthIds: [...thirtyIds, "u1", "u2", "u3", "u4", "u5"],
+          fetchedAt: ts.toISOString(),
+          recentActivity: [],
+        }),
+      });
+      assert.equal(testUnk.ok, false);
+      assert.equal(testUnk.code, "OUTCOME_UNKNOWN");
+      const unkOp = await NewsletterOperation.findOne({ operationId: "op_test_missing_id" }).lean();
+      assert.equal((unkOp as { reservationState?: string } | null)?.reservationState, "unknown_held");
+      const bucketAfterTest = await NewsletterQuotaBucket.findOne({ key: dayKey }).lean();
+      assert.equal((bucketAfterTest as { reservedCount?: number } | null)?.reservedCount, 1);
     });
 
     console.log(`\nALL ${passed} DISPOSABLE MONGO EMAIL HUB TESTS PASSED`);

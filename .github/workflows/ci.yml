@@ -17,6 +17,16 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
 
@@ -30,6 +40,13 @@ jobs:
 
       - name: Run automated security & payment tests
         run: npm test
+
+      - name: Wait for MongoDB & run Email Hub MongoDB integration tests
+        env:
+          NEWSLETTER_SENDING_ENABLED: "false"
+        run: |
+          node -e "const net=require('net');const tryConnect=()=>{const s=net.connect(27017,'127.0.0.1',()=>{s.end();process.exit(0);});s.on('error',()=>setTimeout(tryConnect,500));};tryConnect();"
+          npm run test:mongo
 
       - name: TypeScript check
         run: npx tsc --noEmit

@@ -10,7 +10,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx tests/payment-fulfillment.test.ts && tsx tests/manual-payment-fulfillment.test.ts && tsx tests/security-and-rbac.test.ts && tsx tests/post-access.test.ts && tsx tests/feed-access.test.ts && tsx tests/public-privacy.test.ts && tsx tests/rate-limit.test.ts && tsx tests/payment-screenshot.test.ts && tsx tests/upload-validation.test.ts && tsx tests/email-hub.test.ts"
+    "test": "tsx tests/payment-fulfillment.test.ts && tsx tests/manual-payment-fulfillment.test.ts && tsx tests/security-and-rbac.test.ts && tsx tests/post-access.test.ts && tsx tests/feed-access.test.ts && tsx tests/public-privacy.test.ts && tsx tests/rate-limit.test.ts && tsx tests/payment-screenshot.test.ts && tsx tests/upload-validation.test.ts && tsx tests/email-hub.test.ts",
+    "test:mongo": "tsx tests/email-hub-mongo.test.ts"
   },
   "dependencies": {
     "@next/third-parties": "^16.5.3",
