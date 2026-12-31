@@ -198,22 +198,27 @@ export async function getAdminEmailSet(): Promise<Set<string>> {
 }
 
 /**
- * Reads active shared quota reservations from NewsletterQuotaBucket.
+ * Reads active shared quota reservations and known provider sent floors
+ * from NewsletterQuotaBucket for the current UTC day and month.
  */
 export async function getActiveReservations(now: Date = new Date()): Promise<{
   reservedToday: number;
   reservedThisMonth: number;
+  knownSentTodayFloor: number;
+  knownSentMonthFloor: number;
 }> {
   const dayKey = `day:${getUtcDateKey(now)}`;
   const monthKey = `month:${getUtcMonthKey(now)}`;
   const [dayDoc, monthDoc] = await Promise.all([
-    NewsletterQuotaBucket.findOne({ key: dayKey }).select("reservedCount").lean(),
-    NewsletterQuotaBucket.findOne({ key: monthKey }).select("reservedCount").lean(),
+    NewsletterQuotaBucket.findOne({ key: dayKey }).select("reservedCount knownSentFloor").lean(),
+    NewsletterQuotaBucket.findOne({ key: monthKey }).select("reservedCount knownSentFloor").lean(),
   ]);
 
   return {
     reservedToday: Math.max(0, Number((dayDoc as { reservedCount?: number } | null)?.reservedCount || 0)),
     reservedThisMonth: Math.max(0, Number((monthDoc as { reservedCount?: number } | null)?.reservedCount || 0)),
+    knownSentTodayFloor: Math.max(0, Number((dayDoc as { knownSentFloor?: number } | null)?.knownSentFloor || 0)),
+    knownSentMonthFloor: Math.max(0, Number((monthDoc as { knownSentFloor?: number } | null)?.knownSentFloor || 0)),
   };
 }
 
@@ -356,13 +361,22 @@ export async function releaseOperationQuotaOnce(params: {
 
 /**
  * Reconciles held accepted provider IDs against live provider usage IDs.
+ * - Includes BOTH `accepted_held` AND mixed `unknown_held` operations (retaining all unknown holds!).
  * - Matches by EXACT provider message ID only (never aggregate counts!).
- * - Settles each ID AT MOST ONCE per daily and monthly bucket independently using atomic guards.
- * - Never frees `unknown` holds simply because time passed.
- * - Handles UTC day/month rollover cleanly (only decrements the bucket key the op belongs to).
+ * - Queries ONLY operations that still have unreconciled IDs or unapplied bucket settlements
+ *   for the current period so already-matched mixed ops never starve later ops behind `.limit(100)`.
+ * - Uses durable `bucketSettledDayCount`/`bucketSettledMonthCount` so a crash between recording
+ *   reconciled IDs and decrementing NewsletterQuotaBucket is recovered automatically.
+ * - Advances `knownSentFloor` via `$max` before releasing holds so an older empty report arriving
+ *   after a newer complete report can NEVER inflate safe capacity.
  */
 export async function reconcileAcceptedReservations(
-  usage: { sentTodayIds?: string[]; sentThisMonthIds?: string[] },
+  usage: {
+    sentToday?: number;
+    sentThisMonth?: number;
+    sentTodayIds?: string[];
+    sentThisMonthIds?: string[];
+  },
   now: Date = new Date(),
 ): Promise<{ settledDayCount: number; settledMonthCount: number }> {
   const todayBucketKey = `day:${getUtcDateKey(now)}`;
@@ -370,20 +384,81 @@ export async function reconcileAcceptedReservations(
   const todayIdSet = new Set((usage.sentTodayIds || []).filter(Boolean));
   const monthIdSet = new Set((usage.sentThisMonthIds || []).filter(Boolean));
 
-  if (todayIdSet.size === 0 && monthIdSet.size === 0) {
-    return { settledDayCount: 0, settledMonthCount: 0 };
-  }
+  // Persist monotonic provider sent floors FIRST (before any hold decrement!)
+  const observedToday = Math.max(0, Number(usage.sentToday ?? todayIdSet.size));
+  const observedMonth = Math.max(0, Number(usage.sentThisMonth ?? monthIdSet.size));
+  await Promise.all([
+    NewsletterQuotaBucket.updateOne(
+      { key: todayBucketKey },
+      {
+        $setOnInsert: { key: todayBucketKey, reservedCount: 0 },
+        $max: { knownSentFloor: observedToday },
+        $set: { updatedAt: now },
+      },
+      { upsert: true },
+    ).catch((err) => {
+      if ((err as { code?: number })?.code !== 11000) throw err;
+    }),
+    NewsletterQuotaBucket.updateOne(
+      { key: monthBucketKey },
+      {
+        $setOnInsert: { key: monthBucketKey, reservedCount: 0 },
+        $max: { knownSentFloor: observedMonth },
+        $set: { updatedAt: now },
+      },
+      { upsert: true },
+    ).catch((err) => {
+      if ((err as { code?: number })?.code !== 11000) throw err;
+    }),
+  ]);
 
+  // Select ONLY operations in current day/month with unreconciled IDs OR pending bucket decrements
   const ops = await NewsletterOperation.find({
-    reservationState: "accepted_held",
+    reservationState: { $in: ["accepted_held", "unknown_held"] },
     acceptedProviderIds: { $exists: true, $ne: [] },
     $or: [
-      { reservationDayKey: todayBucketKey },
-      { reservationMonthKey: monthBucketKey },
+      {
+        reservationDayKey: todayBucketKey,
+        $expr: {
+          $or: [
+            {
+              $gt: [
+                { $size: { $ifNull: ["$acceptedProviderIds", []] } },
+                { $size: { $ifNull: ["$reconciledDayProviderIds", []] } },
+              ],
+            },
+            {
+              $gt: [
+                { $size: { $ifNull: ["$reconciledDayProviderIds", []] } },
+                { $ifNull: ["$bucketSettledDayCount", 0] },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        reservationMonthKey: monthBucketKey,
+        $expr: {
+          $or: [
+            {
+              $gt: [
+                { $size: { $ifNull: ["$acceptedProviderIds", []] } },
+                { $size: { $ifNull: ["$reconciledMonthProviderIds", []] } },
+              ],
+            },
+            {
+              $gt: [
+                { $size: { $ifNull: ["$reconciledMonthProviderIds", []] } },
+                { $ifNull: ["$bucketSettledMonthCount", 0] },
+              ],
+            },
+          ],
+        },
+      },
     ],
   })
     .select(
-      "_id reservedCount reservationReleasedCount reservationUnknownCount reservationDayKey reservationMonthKey acceptedProviderIds reconciledDayProviderIds reconciledMonthProviderIds",
+      "_id reservedCount reservationReleasedCount reservationUnknownCount reservationState reservationDayKey reservationMonthKey acceptedProviderIds reconciledDayProviderIds reconciledMonthProviderIds bucketSettledDayCount bucketSettledMonthCount",
     )
     .limit(100)
     .lean();
@@ -394,70 +469,109 @@ export async function reconcileAcceptedReservations(
   for (const raw of ops) {
     const op = raw as {
       _id: mongoose.Types.ObjectId;
-      reservedCount?: number;
-      reservationReleasedCount?: number;
+      reservationState?: string;
       reservationUnknownCount?: number;
       reservationDayKey?: string;
       reservationMonthKey?: string;
       acceptedProviderIds?: string[];
       reconciledDayProviderIds?: string[];
       reconciledMonthProviderIds?: string[];
+      bucketSettledDayCount?: number;
+      bucketSettledMonthCount?: number;
     };
 
     const acceptedIds = Array.isArray(op.acceptedProviderIds) ? op.acceptedProviderIds : [];
     const alreadyDay = new Set(Array.isArray(op.reconciledDayProviderIds) ? op.reconciledDayProviderIds : []);
     const alreadyMonth = new Set(Array.isArray(op.reconciledMonthProviderIds) ? op.reconciledMonthProviderIds : []);
+    let prevSettledDay = Math.max(0, Number(op.bucketSettledDayCount || 0));
+    let prevSettledMonth = Math.max(0, Number(op.bucketSettledMonthCount || 0));
 
-    // Settle matching IDs for TODAY's bucket atomically, one ID guard at a time (double-reconciliation proof!)
-    let opDaySettled = 0;
-    if (op.reservationDayKey === todayBucketKey && todayIdSet.size > 0) {
-      for (const pid of acceptedIds) {
-        if (!pid || alreadyDay.has(pid) || !todayIdSet.has(pid)) continue;
-        const claimed = await NewsletterOperation.updateOne(
-          { _id: op._id, reconciledDayProviderIds: { $ne: pid } },
-          { $addToSet: { reconciledDayProviderIds: pid, reconciledProviderIds: pid } },
-        );
-        if (claimed.modifiedCount > 0) {
-          opDaySettled += 1;
+    // --- TODAY BUCKET ---
+    let freshDayCount = alreadyDay.size;
+    if (op.reservationDayKey === todayBucketKey) {
+      if (todayIdSet.size > 0) {
+        for (const pid of acceptedIds) {
+          if (!pid || alreadyDay.has(pid) || !todayIdSet.has(pid)) continue;
+          const claimed = await NewsletterOperation.updateOne(
+            { _id: op._id, reconciledDayProviderIds: { $ne: pid } },
+            { $addToSet: { reconciledDayProviderIds: pid, reconciledProviderIds: pid } },
+          );
+          if (claimed.modifiedCount > 0) {
+            freshDayCount += 1;
+          }
         }
       }
-      if (opDaySettled > 0) {
-        await NewsletterQuotaBucket.updateOne(
-          { key: todayBucketKey, reservedCount: { $gte: opDaySettled } },
-          { $inc: { reservedCount: -opDaySettled }, $set: { updatedAt: now } },
-        );
-        settledDayCount += opDaySettled;
+      // Recover any recorded-but-unapplied bucket decrement (crash-safe & double-decrement-proof!)
+      const pendingDayDelta = Math.max(0, freshDayCount - prevSettledDay);
+      if (pendingDayDelta > 0) {
+        const claimedSettlement = await NewsletterOperation.findOneAndUpdate(
+          {
+            _id: op._id,
+            $or: [
+              { bucketSettledDayCount: prevSettledDay },
+              ...(prevSettledDay === 0 ? [{ bucketSettledDayCount: { $exists: false } }] : []),
+            ],
+          },
+          { $set: { bucketSettledDayCount: prevSettledDay + pendingDayDelta } },
+          { returnDocument: "after" },
+        ).lean();
+        if (claimedSettlement) {
+          await NewsletterQuotaBucket.updateOne(
+            { key: todayBucketKey, reservedCount: { $gte: pendingDayDelta } },
+            { $inc: { reservedCount: -pendingDayDelta }, $set: { updatedAt: now } },
+          );
+          prevSettledDay += pendingDayDelta;
+          settledDayCount += pendingDayDelta;
+        }
       }
     }
 
-    // Settle matching IDs for THIS MONTH's bucket atomically (independent of day rollover!)
-    let opMonthSettled = 0;
-    if (op.reservationMonthKey === monthBucketKey && monthIdSet.size > 0) {
-      for (const pid of acceptedIds) {
-        if (!pid || alreadyMonth.has(pid) || !monthIdSet.has(pid)) continue;
-        const claimed = await NewsletterOperation.updateOne(
-          { _id: op._id, reconciledMonthProviderIds: { $ne: pid } },
-          { $addToSet: { reconciledMonthProviderIds: pid, reconciledProviderIds: pid } },
-        );
-        if (claimed.modifiedCount > 0) {
-          opMonthSettled += 1;
+    // --- MONTH BUCKET ---
+    let freshMonthCount = alreadyMonth.size;
+    if (op.reservationMonthKey === monthBucketKey) {
+      if (monthIdSet.size > 0) {
+        for (const pid of acceptedIds) {
+          if (!pid || alreadyMonth.has(pid) || !monthIdSet.has(pid)) continue;
+          const claimed = await NewsletterOperation.updateOne(
+            { _id: op._id, reconciledMonthProviderIds: { $ne: pid } },
+            { $addToSet: { reconciledMonthProviderIds: pid, reconciledProviderIds: pid } },
+          );
+          if (claimed.modifiedCount > 0) {
+            freshMonthCount += 1;
+          }
         }
       }
-      if (opMonthSettled > 0) {
-        await NewsletterQuotaBucket.updateOne(
-          { key: monthBucketKey, reservedCount: { $gte: opMonthSettled } },
-          { $inc: { reservedCount: -opMonthSettled }, $set: { updatedAt: now } },
-        );
-        settledMonthCount += opMonthSettled;
+      const pendingMonthDelta = Math.max(0, freshMonthCount - prevSettledMonth);
+      if (pendingMonthDelta > 0) {
+        const claimedSettlement = await NewsletterOperation.findOneAndUpdate(
+          {
+            _id: op._id,
+            $or: [
+              { bucketSettledMonthCount: prevSettledMonth },
+              ...(prevSettledMonth === 0 ? [{ bucketSettledMonthCount: { $exists: false } }] : []),
+            ],
+          },
+          { $set: { bucketSettledMonthCount: prevSettledMonth + pendingMonthDelta } },
+          { returnDocument: "after" },
+        ).lean();
+        if (claimedSettlement) {
+          await NewsletterQuotaBucket.updateOne(
+            { key: monthBucketKey, reservedCount: { $gte: pendingMonthDelta } },
+            { $inc: { reservedCount: -pendingMonthDelta }, $set: { updatedAt: now } },
+          );
+          prevSettledMonth += pendingMonthDelta;
+          settledMonthCount += pendingMonthDelta;
+        }
       }
     }
 
-    // Mark operation `released` ONLY when all accepted IDs are reconciled in the month bucket AND no unknown holds remain
-    const freshMonthCount = alreadyMonth.size + opMonthSettled;
+    // Mark operation `released` ONLY when ALL accepted IDs are reconciled & settled in the month bucket
+    // AND zero unknown holds remain! Mixed operations remain `unknown_held`.
     const unknownCount = Number(op.reservationUnknownCount || 0);
     if (
+      op.reservationState === "accepted_held" &&
       acceptedIds.length > 0 &&
-      freshMonthCount >= acceptedIds.length &&
+      prevSettledMonth >= acceptedIds.length &&
       unknownCount === 0
     ) {
       await NewsletterOperation.updateOne(
@@ -480,14 +594,22 @@ export async function getNewsletterQuotaSummary(params?: {
 
   const usage = await fetcher(now);
   if (usage.ok) {
-    // Reconcile exact provider-ID overlap BEFORE reading bucket balances so
-    // dashboard display and reservation checks share the exact same accounting with ZERO double-counting!
+    // Reconcile exact provider-ID overlap & advance knownSentFloor BEFORE reading bucket balances
     await reconcileAcceptedReservations(usage, now);
   }
   const reservations = await getActiveReservations(now);
 
+  // Never let an older/regressed provider report drop usage below the durable knownSentFloor!
+  const flooredUsage = usage.ok
+    ? {
+        ...usage,
+        sentToday: Math.max(usage.sentToday, reservations.knownSentTodayFloor),
+        sentThisMonth: Math.max(usage.sentThisMonth, reservations.knownSentMonthFloor),
+      }
+    : usage;
+
   return computeQuotaSummary({
-    usage,
+    usage: flooredUsage,
     reservedToday: reservations.reservedToday,
     reservedThisMonth: reservations.reservedThisMonth,
     config: getNewsletterQuotaConfig(),

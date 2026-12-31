@@ -628,6 +628,258 @@ async function main() {
       assert.equal((bucketAfterTest as { reservedCount?: number } | null)?.reservedCount, 1);
     });
 
+    // -------------------------------------------------------------------------
+    // TEST 6: Mixed-result batch (A, B accepted + 1 missing) & mixed test send
+    // through REAL dispatch/test persistence + older empty regression report
+    // + crash recovery + UTC day/month rollover!
+    // -------------------------------------------------------------------------
+    await test("Mongo: mixed batch & mixed test keep capacity at 77 (never 75), recover interrupted settlement & survive rollover", async () => {
+      await Promise.all([
+        NewsletterQuotaBucket.deleteMany({}),
+        NewsletterOperation.deleteMany({}),
+        Subscriber.deleteMany({}),
+      ]);
+
+      const now = new Date("2026-12-30T10:00:00.000Z");
+      const subs = await Subscriber.insertMany([
+        { email: "mix1@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in" },
+        { email: "mix2@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in" },
+        { email: "mix3@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in" },
+      ]);
+
+      const draft = await createNewsletterDraft({
+        subject: "Mixed Batch Test",
+        content: "<p>Hello!</p>",
+      });
+      if (!draft.ok) throw new Error(draft.error);
+      const campId = String(draft.data.newsletter._id);
+
+      const app = await approveNewsletterCampaign({
+        id: campId,
+        expectedRevision: 1,
+        actorEmail: "admin-test@cswithbs.com",
+        quotaFetcher: async (ts) => ({
+          ok: true,
+          sentToday: 0,
+          receivedToday: 0,
+          sentThisMonth: 0,
+          sentTodayIds: [],
+          sentThisMonthIds: [],
+          fetchedAt: ts.toISOString(),
+          recentActivity: [],
+        }),
+      });
+      if (!app.ok) throw new Error(app.error);
+
+      // Batch of 3 returns IDs A and B + 1 missing result
+      const mixedTransport: MailTransport = {
+        async sendBatch() {
+          return { results: [{ id: "mix_id_A" }, { id: "mix_id_B" }, {}] };
+        },
+        async sendSingle() {
+          return {};
+        },
+      };
+
+      const store = createMongooseDispatchStore(async (ts) => ({
+        ok: true,
+        sentToday: 0,
+        receivedToday: 0,
+        sentThisMonth: 0,
+        sentTodayIds: [],
+        sentThisMonthIds: [],
+        fetchedAt: ts.toISOString(),
+        recentActivity: [],
+      }));
+
+      const dispatchRes = await runCampaignDispatchWithStore({
+        store,
+        transport: mixedTransport,
+        campaignId: campId,
+        mode: "broadcast",
+        operationId: "op_mixed_batch_1",
+        actorEmail: "admin-test@cswithbs.com",
+        approvalNonce: String(app.data.newsletter.approvalNonce),
+        approvedRevision: 1,
+        approvedEligibleCount: 3,
+        sendingEnabled: true,
+        isPreview: false,
+        now,
+      });
+      assert.equal(dispatchRes.ok, true);
+      assert.equal(dispatchRes.data.sentThisRun, 2);
+      assert.equal(dispatchRes.data.unknownThisRun, 1);
+
+      // Before provider catch-up: safeCapacity = 100 - 20 - 3 = 77
+      const qBefore = await getNewsletterQuotaSummary({
+        now,
+        quotaFetcher: async (ts) => ({
+          ok: true,
+          sentToday: 0,
+          receivedToday: 0,
+          sentThisMonth: 0,
+          sentTodayIds: [],
+          sentThisMonthIds: [],
+          fetchedAt: ts.toISOString(),
+          recentActivity: [],
+        }),
+      });
+      assert.equal(qBefore.safeCapacity, 77);
+      assert.equal(qBefore.reservedToday, 3);
+
+      // When A and B appear in provider usage: safeCapacity MUST STAY 77 (NOT 75!) with 1 unresolved hold
+      const qAfterAB = await getNewsletterQuotaSummary({
+        now,
+        quotaFetcher: async (ts) => ({
+          ok: true,
+          sentToday: 2,
+          receivedToday: 0,
+          sentThisMonth: 2,
+          sentTodayIds: ["mix_id_A", "mix_id_B"],
+          sentThisMonthIds: ["mix_id_A", "mix_id_B"],
+          fetchedAt: ts.toISOString(),
+          recentActivity: [],
+        }),
+      });
+      assert.equal(qAfterAB.safeCapacity, 77);
+      assert.equal(qAfterAB.reservedToday, 1);
+      assert.equal(qAfterAB.reservedThisMonth, 1);
+
+      const mixOp = await NewsletterOperation.findOne({ operationId: "op_mixed_batch_1" }).lean();
+      assert.equal((mixOp as { reservationState?: string } | null)?.reservationState, "unknown_held");
+
+      // Older EMPTY usage report arrives AFTER A & B settled -> safeCapacity must NEVER rise above 77!
+      const qRegressed = await getNewsletterQuotaSummary({
+        now,
+        quotaFetcher: async (ts) => ({
+          ok: true,
+          sentToday: 0,
+          receivedToday: 0,
+          sentThisMonth: 0,
+          sentTodayIds: [],
+          sentThisMonthIds: [],
+          fetchedAt: ts.toISOString(),
+          recentActivity: [],
+        }),
+      });
+      assert.equal(qRegressed.safeCapacity, 77);
+      assert.equal(qRegressed.sentToday, 2);
+
+      // Mixed INTERNAL TEST send: 2 admins -> 1 ID accepted + 1 missing
+      await User.create({
+        name: "Second Admin",
+        email: "admin2-test@cswithbs.com",
+        roles: ["ADMIN"],
+        emailVerified: true,
+      });
+      const mixedTestTransport: MailTransport = {
+        async sendBatch() {
+          return { results: [{ id: "mix_test_id_1" }, {}] };
+        },
+        async sendSingle() {
+          return {};
+        },
+      };
+      const testRes = await sendNewsletterTest({
+        campaignId: campId,
+        operationId: "op_mixed_test_1",
+        actorEmail: "admin-test@cswithbs.com",
+        recipientEmails: [],
+        toAllAdmins: true,
+        transport: mixedTestTransport,
+        now,
+        quotaFetcher: async (ts) => ({
+          ok: true,
+          sentToday: 2,
+          receivedToday: 0,
+          sentThisMonth: 2,
+          sentTodayIds: ["mix_id_A", "mix_id_B"],
+          sentThisMonthIds: ["mix_id_A", "mix_id_B"],
+          fetchedAt: ts.toISOString(),
+          recentActivity: [],
+        }),
+      });
+      assert.equal(testRes.ok, false);
+      assert.equal(testRes.code, "OUTCOME_UNKNOWN");
+
+      // Once mix_test_id_1 appears: 3 sent + 2 unknown holds = 5 used -> safeCapacity = 75
+      const qAfterTestCatchup = await getNewsletterQuotaSummary({
+        now,
+        quotaFetcher: async (ts) => ({
+          ok: true,
+          sentToday: 3,
+          receivedToday: 0,
+          sentThisMonth: 3,
+          sentTodayIds: ["mix_id_A", "mix_id_B", "mix_test_id_1"],
+          sentThisMonthIds: ["mix_id_A", "mix_id_B", "mix_test_id_1"],
+          fetchedAt: ts.toISOString(),
+          recentActivity: [],
+        }),
+      });
+      assert.equal(qAfterTestCatchup.safeCapacity, 75);
+      assert.equal(qAfterTestCatchup.reservedToday, 2);
+
+      // Simulate interrupted settlement crash: reconcile ID recorded but bucketSettledDayCount behind by 1
+      await NewsletterQuotaBucket.updateOne(
+        { key: "day:2026-12-30" },
+        { $set: { reservedCount: 3 } },
+      );
+      await NewsletterOperation.updateOne(
+        { operationId: "op_mixed_test_1" },
+        { $set: { bucketSettledDayCount: 0 } },
+      );
+      const recovered = await reconcileAcceptedReservations(
+        {
+          sentToday: 3,
+          sentThisMonth: 3,
+          sentTodayIds: ["mix_id_A", "mix_id_B", "mix_test_id_1"],
+          sentThisMonthIds: ["mix_id_A", "mix_id_B", "mix_test_id_1"],
+        },
+        now,
+      );
+      assert.equal(recovered.settledDayCount, 1);
+      const afterRecoverBucket = await NewsletterQuotaBucket.findOne({ key: "day:2026-12-30" }).lean();
+      assert.equal((afterRecoverBucket as { reservedCount?: number } | null)?.reservedCount, 2);
+
+      // UTC day rollover (Dec 31 within same month Dec): Dec 30 holds stay isolated on Dec 30
+      const nextDay = new Date("2026-12-31T01:00:00.000Z");
+      const qNextDay = await getNewsletterQuotaSummary({
+        now: nextDay,
+        quotaFetcher: async (ts) => ({
+          ok: true,
+          sentToday: 0,
+          receivedToday: 0,
+          sentThisMonth: 3,
+          sentTodayIds: [],
+          sentThisMonthIds: ["mix_id_A", "mix_id_B", "mix_test_id_1"],
+          fetchedAt: ts.toISOString(),
+          recentActivity: [],
+        }),
+      });
+      assert.equal(qNextDay.reservedToday, 0);
+      assert.equal(qNextDay.reservedThisMonth, 2);
+
+      // UTC month rollover (Jan 1, 2027): fresh month bucket starts cleanly at 0
+      const nextMonth = new Date("2027-01-01T01:00:00.000Z");
+      const qNextMonth = await getNewsletterQuotaSummary({
+        now: nextMonth,
+        quotaFetcher: async (ts) => ({
+          ok: true,
+          sentToday: 0,
+          receivedToday: 0,
+          sentThisMonth: 0,
+          sentTodayIds: [],
+          sentThisMonthIds: [],
+          fetchedAt: ts.toISOString(),
+          recentActivity: [],
+        }),
+      });
+      assert.equal(qNextMonth.reservedToday, 0);
+      assert.equal(qNextMonth.reservedThisMonth, 0);
+      assert.equal(qNextMonth.safeCapacity, 80);
+      assert.equal(subs.length, 3);
+    });
+
     console.log(`\nALL ${passed} DISPOSABLE MONGO EMAIL HUB TESTS PASSED`);
   } finally {
     await mongoose.connection.dropDatabase();

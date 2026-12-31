@@ -18,6 +18,11 @@ const NewsletterQuotaBucketSchema = new Schema(
       default: 0,
       min: 0,
     },
+    knownSentFloor: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     updatedAt: {
       type: Date,
       default: () => new Date(),

@@ -62,6 +62,16 @@ const NewsletterOperationSchema = new Schema(
       type: [String],
       default: () => [],
     },
+    bucketSettledDayCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    bucketSettledMonthCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     reservationUnknownCount: {
       type: Number,
       default: 0,
