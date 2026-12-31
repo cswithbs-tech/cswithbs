@@ -287,13 +287,56 @@ export async function processWebhookEventWithStore(params: {
 
     if (!match.matched) {
       // Early event arrived before `providerMessageId` was saved on the delivery row.
-      // Preserve as `unmatched` so dispatch reconciliation applies it once the ID lands.
+      // Persist as `unmatched`, then IMMEDIATELY recheck in case the dispatcher saved
+      // `providerMessageId` and checked for unmatched events right before our commit.
       await params.store.markEventState("resend", params.eventId, claimOwner, "unmatched", {
         outcome: "unmatched_pending_delivery",
       });
+
+      const recheckMatch = await params.store.findAndUpdateDeliveryByMessageId({
+        providerMessageId: params.providerMessageId,
+        incomingStatus: mapped.deliveryStatus,
+        now,
+      });
+      if (!recheckMatch.matched) {
+        return {
+          statusCode: 200,
+          body: { ok: true, state: "unmatched", outcome: mapped.deliveryStatus },
+        };
+      }
+
+      // Row appeared during the race window! Re-claim and finish durably without external redelivery.
+      const reClaimOwner = `${claimOwner}_recheck`;
+      const reClaim = await params.store.claimEvent(
+        "resend",
+        params.eventId,
+        reClaimOwner,
+        now,
+        WEBHOOK_CLAIM_LEASE_MS,
+      );
+      if (!reClaim.claimed) {
+        return {
+          statusCode: 200,
+          body: { ok: true, state: reClaim.state, outcome: mapped.deliveryStatus },
+        };
+      }
+      if (mapped.suppressSubscriber && rawTo.length === 0 && recheckMatch.emailNormalized) {
+        await params.store.applySubscriberSuppression({
+          emails: [recheckMatch.emailNormalized],
+          suppressType: mapped.suppressSubscriber,
+          bounceType: mapped.bounceType,
+          eventType: params.eventType,
+          now,
+        });
+      }
+      await params.store.reconcileCampaign(recheckMatch.campaignId);
+      await params.store.markEventState("resend", params.eventId, reClaimOwner, "processed", {
+        outcome: mapped.deliveryStatus,
+        processedAt: now,
+      });
       return {
         statusCode: 200,
-        body: { ok: true, state: "unmatched", outcome: mapped.deliveryStatus },
+        body: { ok: true, processed: true, recoveredRace: true, outcome: mapped.deliveryStatus },
       };
     }
 

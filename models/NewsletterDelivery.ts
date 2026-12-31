@@ -27,6 +27,10 @@ const NewsletterDeliverySchema = new Schema(
       ref: "Subscriber",
       required: true,
     },
+    approvalGeneration: {
+      type: String,
+      default: "",
+    },
     emailNormalized: {
       type: String,
       required: true,
@@ -99,6 +103,7 @@ const NewsletterDeliverySchema = new Schema(
 NewsletterDeliverySchema.index({ campaignId: 1, subscriberId: 1 }, { unique: true });
 NewsletterDeliverySchema.index({ campaignId: 1, emailNormalized: 1 }, { unique: true });
 NewsletterDeliverySchema.index({ campaignId: 1, status: 1, batchIndex: 1 });
+NewsletterDeliverySchema.index({ campaignId: 1, approvalGeneration: 1, status: 1 });
 NewsletterDeliverySchema.index({ providerMessageId: 1 }, { sparse: true });
 
 export default mongoose.models.NewsletterDelivery ||

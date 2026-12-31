@@ -533,6 +533,8 @@ export default function NewsletterPage() {
       return;
     }
 
+    const actionKey = `test:${targetCampaignId}:${toAllAdmins ? "all" : selectedTestAdmin}`;
+    const operationId = getStableOperationId(actionKey, "test");
     setIsSendingTest(true);
     try {
       const res = await fetch(`/api/admin/newsletter/${targetCampaignId}/send`, {
@@ -540,20 +542,24 @@ export default function NewsletterPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: "test",
-          operationId: makeOperationId("test"),
+          operationId,
           toAllAdmins,
           ...(toAllAdmins ? {} : { recipientEmails: [selectedTestAdmin] }),
         }),
       });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status < 500 && res.status !== 409) {
+          clearStableOperationId(actionKey);
+        }
         showToast(data.error || "Failed to send test email.", "error");
       } else {
+        clearStableOperationId(actionKey);
         showToast(data.message || "Internal test sent (campaign progress unchanged).", "success");
         fetchQuota();
       }
     } catch {
-      showToast("Network error sending test email.", "error");
+      showToast("Network error sending test email. Retrying will reuse the same safe operation ID.", "error");
     } finally {
       setIsSendingTest(false);
     }

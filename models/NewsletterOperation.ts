@@ -33,6 +33,19 @@ const NewsletterOperationSchema = new Schema(
       type: Number,
       default: 0,
     },
+    reservationReleasedCount: {
+      type: Number,
+      default: 0,
+    },
+    reservationDayKey: {
+      type: String,
+      default: "",
+    },
+    reservationState: {
+      type: String,
+      enum: ["none", "reserved", "accepted_held", "unknown_held", "released"],
+      default: "none",
+    },
     reservationDateKey: {
       type: String, // YYYY-MM-DD (UTC)
       default: "",

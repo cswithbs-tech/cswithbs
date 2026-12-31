@@ -179,19 +179,30 @@ function makeInMemoryDispatchEnv(initial: {
       }
       return true;
     },
-    async ensureDeliveryRows(campaignId, rows) {
+    async ensureDeliveryRows(campaignId, approvalGeneration, rows) {
       for (const r of rows) {
-        const exists = Array.from(deliveries.values()).some(
+        const existing = Array.from(deliveries.values()).find(
           (d) =>
             d.campaignId === campaignId &&
-            (d.subscriberId === r.subscriberId || d.emailNormalized === r.emailNormalized),
+            d.subscriberId === r.subscriberId,
         );
-        if (exists) continue;
+        if (existing) {
+          if (
+            existing.status === "pending" &&
+            existing.emailNormalized === r.emailNormalized &&
+            existing.approvalGeneration !== approvalGeneration
+          ) {
+            existing.approvalGeneration = approvalGeneration;
+            existing.batchIndex = r.batchIndex;
+          }
+          continue;
+        }
         const id = `del_${deliverySeq++}`;
         deliveries.set(id, {
           _id: id,
           campaignId,
           subscriberId: r.subscriberId,
+          approvalGeneration,
           emailNormalized: r.emailNormalized,
           batchIndex: r.batchIndex,
           operationId: "",
@@ -214,9 +225,13 @@ function makeInMemoryDispatchEnv(initial: {
         });
       }
     },
-    async listDeliveries(campaignId) {
+    async listDeliveries(campaignId, approvalGeneration) {
       return Array.from(deliveries.values())
-        .filter((d) => d.campaignId === campaignId)
+        .filter(
+          (d) =>
+            d.campaignId === campaignId &&
+            (!approvalGeneration || d.approvalGeneration === approvalGeneration),
+        )
         .map((d) => ({ ...d }));
     },
     async updateDeliveryIfOwner(id, owner, patch, incAttempt) {
