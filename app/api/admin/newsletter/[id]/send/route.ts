@@ -86,9 +86,10 @@ export async function POST(
             subscriberId: reqData.subscriberId,
             approvedRevision: reqData.approvedRevision,
             approvalNonce: reqData.approvalNonce,
+            approvedEligibleCount: reqData.approvedEligibleCount,
           }
         : {}),
-      ...(reqData.mode === "broadcast"
+      ...(reqData.mode === "broadcast" || reqData.mode === "resume"
         ? {
             approvalNonce: reqData.approvalNonce,
             approvedRevision: reqData.approvedRevision,
@@ -96,7 +97,6 @@ export async function POST(
             batchLimit: reqData.batchLimit,
           }
         : {}),
-      ...(reqData.mode === "resume" ? { batchLimit: reqData.batchLimit } : {}),
     });
 
     if (!dispatchRes.ok) {

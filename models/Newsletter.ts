@@ -28,6 +28,23 @@ const DeliverySummarySchema = new mongoose.Schema(
   { _id: false },
 );
 
+const FrozenRecipientSchema = new mongoose.Schema(
+  {
+    subscriberId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Subscriber",
+      required: true,
+    },
+    emailNormalized: {
+      type: String,
+      required: true,
+      lowercase: true,
+      trim: true,
+    },
+  },
+  { _id: false },
+);
+
 const NewsletterSchema = new mongoose.Schema(
   {
     subject: {
@@ -83,6 +100,18 @@ const NewsletterSchema = new mongoose.Schema(
     frozenRecipientIds: {
       type: [mongoose.Schema.Types.ObjectId],
       default: () => [],
+    },
+    frozenRecipients: {
+      type: [FrozenRecipientSchema],
+      default: () => [],
+    },
+    approvalSnapshotComplete: {
+      type: Boolean,
+      default: false,
+    },
+    dispatchStartedAt: {
+      type: Date,
+      default: null,
     },
     approvedAt: {
       type: Date,

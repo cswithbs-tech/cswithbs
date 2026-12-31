@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { getSiteUrl, isValidEmail, normalizeEmail } from "./newsletter-config";
 
 const OPERATION_ID_REGEX = /^[a-zA-Z0-9_-]{8,100}$/;
@@ -73,6 +74,7 @@ export type ParsedSendRequest =
       operationId: string;
       approvedRevision: number;
       approvalNonce: string;
+      approvedEligibleCount: number;
     }
   | {
       mode: "broadcast";
@@ -85,8 +87,40 @@ export type ParsedSendRequest =
   | {
       mode: "resume";
       operationId: string;
+      approvalNonce: string;
+      approvedRevision: number;
+      approvedEligibleCount: number;
       batchLimit?: number;
     };
+
+export function computeSendRequestFingerprint(req: ParsedSendRequest): string {
+  const canonical =
+    req.mode === "test"
+      ? {
+          mode: req.mode,
+          toAllAdmins: req.toAllAdmins,
+          recipientEmails: [...req.recipientEmails].sort(),
+        }
+      : req.mode === "individual"
+        ? {
+            mode: req.mode,
+            subscriberId: req.subscriberId,
+            approvedRevision: req.approvedRevision,
+            approvalNonce: req.approvalNonce,
+            approvedEligibleCount: req.approvedEligibleCount,
+          }
+        : {
+            mode: req.mode,
+            approvedRevision: req.approvedRevision,
+            approvalNonce: req.approvalNonce,
+            approvedEligibleCount: req.approvedEligibleCount,
+            batchLimit: req.batchLimit ?? null,
+          };
+  return crypto
+    .createHash("sha256")
+    .update(JSON.stringify(canonical))
+    .digest("hex");
+}
 
 function parseBatchLimit(raw: unknown, maxAllowed: number): { ok: true; value?: number } | { ok: false; error: string } {
   if (raw === undefined) return { ok: true, value: undefined };
@@ -175,29 +209,42 @@ export function validateSendRequestBody(
     }
     const approvedRevision = body.approvedRevision;
     const approvalNonce = typeof body.approvalNonce === "string" ? body.approvalNonce.trim() : "";
+    const approvedEligibleCount = body.approvedEligibleCount;
     if (
       typeof approvedRevision !== "number" ||
       !Number.isInteger(approvedRevision) ||
       approvedRevision < 1 ||
-      !approvalNonce
+      !approvalNonce ||
+      approvalNonce.length < 8 ||
+      typeof approvedEligibleCount !== "number" ||
+      !Number.isInteger(approvedEligibleCount) ||
+      approvedEligibleCount < 1
     ) {
       return {
         ok: false,
-        error: "Individual sends require approvedRevision and approvalNonce matching the current campaign approval.",
+        error:
+          "Individual sends require approvedRevision, approvalNonce, and approvedEligibleCount matching the current campaign approval.",
       };
     }
     return {
       ok: true,
-      data: { mode: "individual", subscriberId, operationId, approvedRevision, approvalNonce },
+      data: {
+        mode: "individual",
+        subscriberId,
+        operationId,
+        approvedRevision,
+        approvalNonce,
+        approvedEligibleCount,
+      },
     };
   }
 
-  if (mode === "broadcast") {
+  if (mode === "broadcast" || mode === "resume") {
     const approvalNonce = typeof body.approvalNonce === "string" ? body.approvalNonce.trim() : "";
     const approvedRevision = body.approvedRevision;
     const approvedEligibleCount = body.approvedEligibleCount;
     if (!approvalNonce || approvalNonce.length < 8) {
-      return { ok: false, error: "A valid approvalNonce is required to start a broadcast." };
+      return { ok: false, error: `A valid approvalNonce is required to ${mode} a campaign.` };
     }
     if (typeof approvedRevision !== "number" || !Number.isInteger(approvedRevision) || approvedRevision < 1) {
       return { ok: false, error: "approvedRevision must be a positive integer." };
@@ -215,7 +262,7 @@ export function validateSendRequestBody(
     return {
       ok: true,
       data: {
-        mode: "broadcast",
+        mode,
         operationId,
         approvalNonce,
         approvedRevision,
@@ -225,11 +272,5 @@ export function validateSendRequestBody(
     };
   }
 
-  // resume
-  const limitRes = parseBatchLimit(body.batchLimit, maxBatchSize);
-  if (!limitRes.ok) return limitRes;
-  return {
-    ok: true,
-    data: { mode: "resume", operationId, batchLimit: limitRes.value },
-  };
+  return { ok: false, error: "Unsupported send mode." };
 }

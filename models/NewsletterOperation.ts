@@ -17,6 +17,10 @@ const NewsletterOperationSchema = new Schema(
       enum: ["test", "individual", "broadcast", "resume"],
       required: true,
     },
+    requestFingerprint: {
+      type: String,
+      default: "",
+    },
     requestedBy: {
       type: String,
       default: "",

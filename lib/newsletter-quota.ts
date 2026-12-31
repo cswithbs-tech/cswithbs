@@ -160,6 +160,7 @@ export async function fetchResendUsage(
     }> = [];
     let cursor: string | undefined;
     const MAX_PAGES = 10; // bounded for Vercel (max 1,000 recent emails per check)
+    let hitMonthBoundary = false;
 
     for (let page = 0; page < MAX_PAGES; page++) {
       const res = (await resendClient.emails.list({
@@ -167,30 +168,82 @@ export async function fetchResendUsage(
         ...(cursor ? { after: cursor } : {}),
       })) as {
         error?: { message?: string } | null;
-        data?: { data?: typeof allSent; has_more?: boolean } | typeof allSent;
+        data?: { data?: unknown; has_more?: boolean } | unknown[];
       };
 
       if (res?.error) {
         return { ok: false, reason: `Provider usage check failed: ${res.error.message || "unknown error"}` };
       }
 
-      const items = Array.isArray(res?.data)
-        ? res.data
-        : Array.isArray(res?.data?.data)
-          ? res.data.data
-          : [];
-      if (items.length === 0) break;
+      const dataObj = res?.data;
+      const rawItems = Array.isArray(dataObj)
+        ? dataObj
+        : dataObj && typeof dataObj === "object" && Array.isArray((dataObj as { data?: unknown }).data)
+          ? ((dataObj as { data: unknown[] }).data)
+          : null;
 
-      allSent.push(...items);
+      if (rawItems === null) {
+        return {
+          ok: false,
+          reason: "Provider usage response was malformed. Bulk sending is paused until usage can be verified.",
+        };
+      }
 
-      const lastItem = items[items.length - 1];
-      if (!lastItem?.created_at || !lastItem.created_at.startsWith(monthKey)) {
+      if (rawItems.length === 0) {
+        hitMonthBoundary = true;
         break;
       }
 
-      const hasMore = !Array.isArray(res?.data) && Boolean(res?.data?.has_more);
-      if (!hasMore || !lastItem.id) break;
+      for (const raw of rawItems) {
+        if (!raw || typeof raw !== "object") {
+          return {
+            ok: false,
+            reason: "Provider usage response contained an invalid entry. Bulk sending is paused.",
+          };
+        }
+        const item = raw as {
+          id?: string;
+          to?: string | string[];
+          from?: string;
+          subject?: string;
+          created_at?: string;
+          last_event?: string;
+        };
+        if (typeof item.created_at !== "string" || Number.isNaN(Date.parse(item.created_at))) {
+          return {
+            ok: false,
+            reason: "Provider usage response had a missing or invalid timestamp. Bulk sending is paused.",
+          };
+        }
+        allSent.push(item);
+      }
+
+      const lastItem = allSent[allSent.length - 1];
+      if (!lastItem.created_at!.startsWith(monthKey)) {
+        hitMonthBoundary = true;
+        break;
+      }
+
+      const hasMore = !Array.isArray(dataObj) && Boolean((dataObj as { has_more?: boolean })?.has_more);
+      if (!hasMore) {
+        hitMonthBoundary = true;
+        break;
+      }
+      if (!lastItem.id) {
+        return {
+          ok: false,
+          reason: "Provider usage pagination cursor was missing while more current-month records remain.",
+        };
+      }
       cursor = lastItem.id;
+    }
+
+    if (!hitMonthBoundary) {
+      return {
+        ok: false,
+        reason:
+          "Monthly provider usage exceeds the bounded 1,000-email scan window. Usage could not be verified completely; bulk sending is paused.",
+      };
     }
 
     let receivedToday = 0;

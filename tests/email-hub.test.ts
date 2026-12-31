@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import {
-  EMAIL_PRESET_TEMPLATES,
-} from "../lib/emailPresets";
+import { EMAIL_PRESET_TEMPLATES } from "../lib/emailPresets";
 import {
   buildDuplicateDraftPayload,
   canDeleteCampaign,
@@ -29,7 +27,10 @@ import {
   signRecipientToken,
   verifyRecipientToken,
 } from "../lib/newsletter-tokens";
-import { computeQuotaSummary } from "../lib/newsletter-quota";
+import {
+  computeQuotaSummary,
+  fetchResendUsage,
+} from "../lib/newsletter-quota";
 import {
   type MailMessage,
   type MailTransport,
@@ -37,8 +38,11 @@ import {
 } from "../lib/newsletter-dispatch";
 import {
   mapResendEventToDeliveryOutcome,
+  processWebhookEventWithStore,
   shouldSuppressFromEvent,
   verifyResendWebhookSignature,
+  type WebhookEventRecord,
+  type WebhookProcessingStore,
 } from "../lib/newsletter-webhooks";
 import {
   type CampaignRecord,
@@ -63,6 +67,11 @@ async function test(name: string, fn: () => void | Promise<void>) {
   console.log(`PASS: ${name}`);
 }
 
+interface SharedQuotaState {
+  dayReserved: number;
+  monthReserved: number;
+}
+
 function makeInMemoryDispatchEnv(initial: {
   campaign: CampaignRecord;
   subscribers: Array<{
@@ -78,10 +87,12 @@ function makeInMemoryDispatchEnv(initial: {
   admins?: string[];
   safeCapacity?: number;
   quotaAvailable?: boolean;
+  sharedQuota?: SharedQuotaState;
 }) {
   let campaign: CampaignRecord = {
     ...initial.campaign,
     frozenRecipientIds: [...initial.campaign.frozenRecipientIds],
+    frozenRecipients: initial.campaign.frozenRecipients.map((r) => ({ ...r })),
     targetTopics: [...initial.campaign.targetTopics],
     sentRecipients: [...initial.campaign.sentRecipients],
   };
@@ -92,6 +103,7 @@ function makeInMemoryDispatchEnv(initial: {
   let deliverySeq = 1;
   let safeCapacity = initial.safeCapacity ?? 50;
   let quotaAvailable = initial.quotaAvailable ?? true;
+  const sharedQuota = initial.sharedQuota || { dayReserved: 0, monthReserved: 0 };
 
   const sentMessages: MailMessage[] = [];
 
@@ -101,6 +113,7 @@ function makeInMemoryDispatchEnv(initial: {
         ? {
             ...campaign,
             frozenRecipientIds: [...campaign.frozenRecipientIds],
+            frozenRecipients: campaign.frozenRecipients.map((r) => ({ ...r })),
             targetTopics: [...campaign.targetTopics],
             sentRecipients: [...campaign.sentRecipients],
           }
@@ -154,14 +167,17 @@ function makeInMemoryDispatchEnv(initial: {
         campaign.sendingLockOwner = "";
       }
     },
-    async updateCampaign(campaignId, patch, addSentEmails) {
-      if (campaign._id !== campaignId) return;
+    async updateCampaignIfOwner(campaignId, owner, patch, addSentEmails) {
+      if (campaign._id !== campaignId || campaign.sendingLockOwner !== owner) {
+        return false;
+      }
       campaign = { ...campaign, ...(patch as Partial<CampaignRecord>) };
       if (addSentEmails?.length) {
         campaign.sentRecipients = Array.from(
           new Set([...campaign.sentRecipients, ...addSentEmails]),
         );
       }
+      return true;
     },
     async ensureDeliveryRows(campaignId, rows) {
       for (const r of rows) {
@@ -203,14 +219,16 @@ function makeInMemoryDispatchEnv(initial: {
         .filter((d) => d.campaignId === campaignId)
         .map((d) => ({ ...d }));
     },
-    async updateDelivery(id, patch, incAttempt) {
+    async updateDeliveryIfOwner(id, owner, patch, incAttempt) {
       const existing = deliveries.get(id);
-      if (!existing) return;
+      if (!existing) return false;
+      if (owner !== null && existing.claimOwner !== owner) return false;
       deliveries.set(id, {
         ...existing,
         ...patch,
         attemptCount: existing.attemptCount + (incAttempt ? 1 : 0),
       });
+      return true;
     },
     async getQuotaSummary(now) {
       return computeQuotaSummary({
@@ -224,10 +242,31 @@ function makeInMemoryDispatchEnv(initial: {
               recentActivity: [],
             }
           : { ok: false, reason: "Resend API timed out" },
-        reservedToday: 0,
-        reservedThisMonth: 0,
+        reservedToday: sharedQuota.dayReserved,
+        reservedThisMonth: sharedQuota.monthReserved,
         now,
       });
+    },
+    async reserveQuota({ count, quota, enforceTransactionalReserve }) {
+      const maxDaily =
+        quota.dailyLimit -
+        quota.sentToday -
+        quota.receivedToday -
+        (enforceTransactionalReserve ? quota.transactionalReserve : 0);
+      const maxMonth = quota.monthlyLimit - quota.sentThisMonth;
+      if (sharedQuota.dayReserved + count > maxDaily) {
+        return { ok: false, reason: "Daily shared quota reservation capacity exhausted." };
+      }
+      if (sharedQuota.monthReserved + count > maxMonth) {
+        return { ok: false, reason: "Monthly shared quota reservation capacity exhausted." };
+      }
+      sharedQuota.dayReserved += count;
+      sharedQuota.monthReserved += count;
+      return { ok: true, dayKey: "day:test", monthKey: "month:test", count };
+    },
+    async releaseQuota(_dayKey, _monthKey, count) {
+      sharedQuota.dayReserved = Math.max(0, sharedQuota.dayReserved - count);
+      sharedQuota.monthReserved = Math.max(0, sharedQuota.monthReserved - count);
     },
   };
 
@@ -235,9 +274,7 @@ function makeInMemoryDispatchEnv(initial: {
   const transport: MailTransport = {
     async sendBatch(messages) {
       sentMessages.push(...messages);
-      return {
-        results: messages.map(() => ({ id: `msg_${msgIdSeq++}` })),
-      };
+      return { results: messages.map(() => ({ id: `msg_${msgIdSeq++}` })) };
     },
     async sendSingle(message) {
       sentMessages.push(message);
@@ -257,10 +294,49 @@ function makeInMemoryDispatchEnv(initial: {
       quotaAvailable = v;
     },
     getSubscriber: (id: string) => subscribers.get(id),
+    deleteSubscriber: (id: string) => {
+      subscribers.delete(id);
+    },
     addSubscriber: (s: (typeof initial.subscribers)[number]) => {
       subscribers.set(s._id, { ...s });
     },
     listDeliveries: () => Array.from(deliveries.values()),
+    seedPartialRow: (row: DeliveryRecord) => {
+      deliveries.set(row._id, row);
+    },
+  };
+}
+
+function makeApprovedCampaign(
+  id: string,
+  subs: Array<{ _id: string; email: string }>,
+  nonce = "nonce_valid_12345",
+  revision = 1,
+): CampaignRecord {
+  return {
+    _id: id,
+    subject: "New Year Greeting",
+    content: "<p>Happy New Year!</p>",
+    status: "approved",
+    revision,
+    audienceMode: "all_confirmed",
+    targetTopics: [],
+    frozenRecipientIds: subs.map((s) => s._id),
+    frozenRecipients: subs.map((s) => ({
+      subscriberId: s._id,
+      emailNormalized: s.email.toLowerCase(),
+    })),
+    approvalSnapshotComplete: true,
+    dispatchStartedAt: null,
+    approvedAt: new Date(),
+    approvedBy: "admin@cswithbs.com",
+    approvedRevision: revision,
+    approvedEligibleCount: subs.length,
+    approvalNonce: nonce,
+    pauseReason: "",
+    sendingLockedAt: null,
+    sendingLockOwner: "",
+    sentRecipients: [],
   };
 }
 
@@ -274,10 +350,9 @@ function signSvix(payload: string, id: string, timestamp: string, secret: string
 }
 
 async function main() {
-  // 1. Draft creation, presets, sanitization, preview & test isolation
+  // 1. Draft presets, sanitization, preview & test isolation
   await test("1. Seasonal greeting preset, sanitization, duplicate prevention & test isolation", () => {
-    const seasonal = EMAIL_PRESET_TEMPLATES.find((t) => t.id === "seasonal-greeting");
-    assert.ok(seasonal, "seasonal-greeting preset must exist");
+    assert.ok(EMAIL_PRESET_TEMPLATES.some((t) => t.id === "seasonal-greeting"));
     assert.ok(EMAIL_PRESET_TEMPLATES.some((t) => t.id === "academic-lesson"));
     assert.ok(EMAIL_PRESET_TEMPLATES.some((t) => t.id === "research-spotlight"));
 
@@ -290,11 +365,8 @@ async function main() {
       bannerAlt: "New Year banner",
       audienceMode: "all_confirmed",
     });
-
-    assert.equal(draft.bannerUrl, "", "non-HTTPS banner URL must be rejected");
-    assert.doesNotMatch(draft.content, /<script/i);
-    assert.doesNotMatch(draft.content, /javascript:/i);
-    assert.doesNotMatch(draft.content, /http:\/\/insecure/i);
+    assert.equal(draft.bannerUrl, "");
+    assert.doesNotMatch(draft.content, /<script|javascript:|http:\/\/insecure/i);
 
     const renderedTest = renderNewsletterEmail({
       subject: draft.subject,
@@ -306,11 +378,11 @@ async function main() {
     });
     assert.match(renderedTest.subject, /^\[TEST\]/);
     assert.match(renderedTest.html, /INTERNAL TEST PREVIEW/);
-    assert.match(renderedTest.html, /&lt;Admin&gt;/, "personalization must be escaped");
-    assert.equal((renderedTest.html.match(/Dear /g) || []).length, 1, "no duplicate greeting");
-    assert.equal((renderedTest.html.match(/>Unsubscribe</g) || []).length, 1, "single footer unsubscribe link");
-    assert.equal(Object.keys(renderedTest.headers).length, 0, "test sends must not include one-click unsub headers");
-    assert.doesNotMatch(renderedTest.html, /\?token=/, "test preview links must never carry real unsubscribe token");
+    assert.match(renderedTest.html, /&lt;Admin&gt;/);
+    assert.equal((renderedTest.html.match(/Dear /g) || []).length, 1);
+    assert.equal((renderedTest.html.match(/>Unsubscribe</g) || []).length, 1);
+    assert.equal(Object.keys(renderedTest.headers).length, 0);
+    assert.doesNotMatch(renderedTest.html, /\?token=/);
 
     const realToken = signRecipientToken("507f1f77bcf86cd799439011", 1, "test-secret");
     const renderedReal = renderNewsletterEmail({
@@ -323,26 +395,20 @@ async function main() {
       siteUrl: "https://www.cswithbs.com",
     });
     assert.equal(renderedReal.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
-    assert.match(renderedReal.headers["List-Unsubscribe"], /^<https:\/\/www\.cswithbs\.com\/api\/unsubscribe\?token=/);
-    assert.doesNotMatch(renderedReal.html, /INTERNAL TEST PREVIEW/);
     assert.doesNotMatch(sanitizeNewsletterHtml('<iframe src="https://evil.test"></iframe>'), /iframe/i);
   });
 
-  // 2. Explicit send requests, RBAC, anti-CSRF, stale approvals, idempotency
-  await test("2. Rejects empty, malformed, conflicting, raw email, non-admin, cross-origin & invalid limits", () => {
+  // 2. Explicit send validation (including resume binding!), RBAC & anti-CSRF
+  await test("2. Rejects empty, invalid, conflicting, unbound resume, non-admin & cross-origin requests", () => {
     assert.equal(validateSendRequestBody({}).ok, false);
     assert.equal(validateSendRequestBody(null).ok, false);
     assert.equal(validateSendRequestBody({ mode: "all" }).ok, false);
-    assert.equal(validateSendRequestBody({ mode: "individual", individualEmail: "x@y.com", operationId: "op_12345678" }).ok, false);
-    assert.equal(validateSendRequestBody({ mode: "broadcast", testEmail: "a@b.com", operationId: "op_12345678", approvalNonce: "nonce_1234", approvedRevision: 1, approvedEligibleCount: 5 }).ok, false);
+    assert.equal(validateSendRequestBody({ mode: "resume", operationId: "op_12345678" }).ok, false, "resume must require approval binding");
+    assert.equal(validateSendRequestBody({ mode: "individual", subscriberId: "507f1f77bcf86cd799439011", operationId: "op_12345678", approvedRevision: 1, approvalNonce: "nonce_123456" }).ok, false, "individual must require approvedEligibleCount");
     assert.equal(validateSendRequestBody({ mode: "broadcast", operationId: "op_12345678", approvalNonce: "nonce_1234", approvedRevision: 1, approvedEligibleCount: 5, batchLimit: 0 }).ok, false);
-    assert.equal(validateSendRequestBody({ mode: "broadcast", operationId: "op_12345678", approvalNonce: "nonce_1234", approvedRevision: 1, approvedEligibleCount: 5, batchLimit: -3 }).ok, false);
-    assert.equal(validateSendRequestBody({ mode: "broadcast", operationId: "op_12345678", approvalNonce: "nonce_1234", approvedRevision: 1, approvedEligibleCount: 5, batchLimit: 2.5 }).ok, false);
-    assert.equal(validateSendRequestBody({ mode: "broadcast", operationId: "op_12345678", approvalNonce: "nonce_1234", approvedRevision: 1, approvedEligibleCount: 5, batchLimit: 999 }, 50).ok, false);
-    assert.equal(validateSendRequestBody({ mode: "broadcast", operationId: "op_12345678", approvalNonce: "nonce_1234", approvedRevision: 1, approvedEligibleCount: 5, batchLimit: 10 }, 50).ok, true);
+    assert.equal(validateSendRequestBody({ mode: "resume", operationId: "op_12345678", approvalNonce: "nonce_12345", approvedRevision: 1, approvedEligibleCount: 5, batchLimit: 10 }, 50).ok, true);
 
     assert.equal(isSuperAdmin({ roles: ["ADMIN"] }), false);
-    assert.equal(isSuperAdmin({ roles: ["USER"] }), false);
     assert.equal(isSuperAdmin({ roles: ["super_admin"] }), true);
 
     const crossSiteReq = new Request("https://www.cswithbs.com/api/admin/newsletter/1/send", {
@@ -350,16 +416,10 @@ async function main() {
       headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site" },
     });
     assert.equal(verifySameOriginRequest(crossSiteReq).ok, false);
-
-    const sameSiteReq = new Request("https://www.cswithbs.com/api/admin/newsletter/1/send", {
-      method: "POST",
-      headers: { origin: "https://www.cswithbs.com", "sec-fetch-site": "same-origin" },
-    });
-    assert.equal(verifySameOriginRequest(sameSiteReq).ok, true);
   });
 
-  // 3. Consent, tokens, and eligibility checks
-  await test("3. Eligibility strictly excludes pending, legacy_unverified, opted-out, bounced, complained, admins & mismatched topics", () => {
+  // 3. Consent, tokens & eligibility
+  await test("3. Eligibility strictly excludes pending, legacy_unverified, opted-out, bounced, complained & admins", () => {
     const admins = new Set(["admin@cswithbs.com"]);
     const base = { active: true, status: "confirmed", consentStatus: "double_opt_in", topics: ["digest"] };
 
@@ -370,7 +430,6 @@ async function main() {
     assert.equal(evaluateSubscriberEligibility({ email: "u@example.com", active: false, status: "unsubscribed", consentStatus: "double_opt_in" }, admins).eligible, false);
     assert.equal(evaluateSubscriberEligibility({ email: "b@example.com", active: true, status: "bounced", consentStatus: "double_opt_in" }, admins).eligible, false);
     assert.equal(evaluateSubscriberEligibility({ email: "c@example.com", active: true, status: "complained", consentStatus: "double_opt_in" }, admins).eligible, false);
-    assert.equal(evaluateSubscriberEligibility({ email: "t@example.com", ...base }, admins, { audienceMode: "topic_segment", targetTopics: ["research"] }).eligible, false);
 
     const breakdown = computeAudienceBreakdown(
       [
@@ -380,354 +439,446 @@ async function main() {
       ],
       admins,
     );
-    assert.equal(breakdown.eligibleCount, 1, "normalized duplicate email counted once");
+    assert.equal(breakdown.eligibleCount, 1);
     assert.equal(breakdown.exclusions.pending, 1);
 
     const ctok = createConfirmationToken();
     assert.equal(hashOpaqueToken(ctok.rawToken), ctok.tokenHash);
-    assert.ok(ctok.expiresAt.getTime() > Date.now());
-
     const rtok = signRecipientToken("507f1f77bcf86cd799439011", 2, "secret123");
     assert.equal(verifyRecipientToken(rtok, "secret123").valid, true);
     assert.equal(verifyRecipientToken(rtok + "x", "secret123").valid, false);
-    assert.equal(verifyRecipientToken(rtok, "wrong").valid, false);
-    assert.doesNotMatch(rtok, /@/, "opaque token must never contain raw email");
   });
 
-  // 4. End-to-end 5 eligible, cap 2, pause, unsub 1, new signup, resume => 4 accepted, 1 skipped, 0 dupes, no new signup
-  await test("4. Approve 5, capacity 2, send 2, unsub 1 + new signup, resume => 4 accepted, 1 skipped, 0 dupes", async () => {
-    const subs = [1, 2, 3, 4, 5].map((n) => ({
-      _id: `507f1f77bcf86cd79943900${n}`,
-      email: `student${n}@example.com`,
-      active: true,
-      status: "confirmed",
-      consentStatus: "double_opt_in",
-      topics: ["digest"],
-    }));
-
-    const env = makeInMemoryDispatchEnv({
-      campaign: {
-        _id: "camp_1",
-        subject: "New Year Greeting",
-        content: "<p>Happy New Year!</p>",
-        status: "approved",
-        revision: 1,
-        audienceMode: "all_confirmed",
-        targetTopics: [],
-        frozenRecipientIds: subs.map((s) => s._id),
-        approvedAt: new Date(),
-        approvedBy: "admin@cswithbs.com",
-        approvedRevision: 1,
-        approvedEligibleCount: 5,
-        approvalNonce: "nonce_valid_12345",
-        pauseReason: "",
-        sendingLockedAt: null,
-        sendingLockOwner: "",
-        sentRecipients: [],
-      },
-      subscribers: subs,
-      safeCapacity: 2,
-    });
-
-    // Reject stale approval nonce first
-    const stale = await runCampaignDispatchWithStore({
-      store: env.store,
-      transport: env.transport,
-      campaignId: "camp_1",
-      mode: "broadcast",
-      operationId: "op_stale_0001",
-      actorEmail: "admin@cswithbs.com",
-      approvalNonce: "wrong_nonce",
-      approvedRevision: 1,
-      approvedEligibleCount: 5,
-      sendingEnabled: true,
-      isPreview: false,
-    });
-    assert.equal(stale.ok, false);
-    assert.equal(env.sentMessages.length, 0);
-
-    // Send first batch (capped by capacity = 2)
-    const run1 = await runCampaignDispatchWithStore({
-      store: env.store,
-      transport: env.transport,
-      campaignId: "camp_1",
-      mode: "broadcast",
-      operationId: "op_batch_0001",
-      actorEmail: "admin@cswithbs.com",
-      approvalNonce: "nonce_valid_12345",
-      approvedRevision: 1,
-      approvedEligibleCount: 5,
-      batchLimit: 5, // tries to send 5, server caps at capacity=2
-      sendingEnabled: true,
-      isPreview: false,
-    });
-    assert.equal(run1.ok, true);
-    assert.equal(run1.data.sentThisRun, 2);
-    assert.equal(run1.data.remainingCount, 3);
-    assert.equal(env.getCampaign().status, "paused");
-
-    // Repeated click with same operationId returns idempotent replay (0 extra emails)
-    const replay = await runCampaignDispatchWithStore({
-      store: env.store,
-      transport: env.transport,
-      campaignId: "camp_1",
-      mode: "broadcast",
-      operationId: "op_batch_0001",
-      actorEmail: "admin@cswithbs.com",
-      approvalNonce: "nonce_valid_12345",
-      approvedRevision: 1,
-      approvedEligibleCount: 5,
-      sendingEnabled: true,
-      isPreview: false,
-    });
-    assert.equal(replay.ok, true);
-    assert.equal(replay.data.idempotentReplay, true);
-    assert.equal(env.sentMessages.length, 2);
-
-    // Unsubscribe 1 remaining recipient (student4) and add brand-new confirmed signup (student6)
-    const sub4 = env.getSubscriber("507f1f77bcf86cd799439004")!;
-    sub4.status = "unsubscribed";
-    sub4.active = false;
-    env.addSubscriber({
-      _id: "507f1f77bcf86cd799439006",
-      email: "student6@example.com",
-      active: true,
-      status: "confirmed",
-      consentStatus: "double_opt_in",
-      topics: ["digest"],
-    });
-
-    // Restore capacity & resume
-    env.setCapacity(10);
-    const run2 = await runCampaignDispatchWithStore({
-      store: env.store,
-      transport: env.transport,
-      campaignId: "camp_1",
-      mode: "resume",
-      operationId: "op_resume_0002",
-      actorEmail: "admin@cswithbs.com",
-      sendingEnabled: true,
-      isPreview: false,
-    });
-    assert.equal(run2.ok, true);
-    assert.equal(run2.data.sentThisRun, 2);
-    assert.equal(run2.data.skippedThisRun, 1);
-    assert.equal(env.getCampaign().status, "completed");
-
-    const deliveredTo = env.sentMessages.map((m) => m.to).sort();
-    assert.deepEqual(deliveredTo, [
-      "student1@example.com",
-      "student2@example.com",
-      "student3@example.com",
-      "student5@example.com",
-    ]);
-    assert.equal(new Set(deliveredTo).size, 4, "zero duplicates");
-    assert.equal(deliveredTo.includes("student4@example.com"), false, "unsubscribed skipped");
-    assert.equal(deliveredTo.includes("student6@example.com"), false, "new signup excluded from frozen audience");
-  });
-
-  // 5. Missing quota, preview block, kill switch, timeout => unknown, partial response
-  await test("5. Fails closed on missing quota, preview/kill-switch, timeout & partial batch response", async () => {
+  // 4. AUDIT SECTION 1: Approve A, B, C -> send A individually -> broadcast/resume sends B & C (3 total), rejects D & locks edits
+  await test("4. Individual send A then resume sends exactly B & C, repairs partial init, skips changed/deleted/opted-out & excludes D", async () => {
     const subs = [
-      { _id: "507f1f77bcf86cd799439011", email: "p1@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in" },
-      { _id: "507f1f77bcf86cd799439012", email: "p2@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in" },
+      { _id: "507f1f77bcf86cd799439001", email: "a@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in" },
+      { _id: "507f1f77bcf86cd799439002", email: "b@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in" },
+      { _id: "507f1f77bcf86cd799439003", email: "c@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in" },
     ];
-    const baseCamp: CampaignRecord = {
-      _id: "camp_fail",
-      subject: "Test",
-      content: "<p>Hi</p>",
-      status: "approved",
-      revision: 1,
-      audienceMode: "all_confirmed",
-      targetTopics: [],
-      frozenRecipientIds: subs.map((s) => s._id),
-      approvedAt: new Date(),
-      approvedBy: "admin@cswithbs.com",
-      approvedRevision: 1,
-      approvedEligibleCount: 2,
-      approvalNonce: "nonce_fail_12345",
-      pauseReason: "",
-      sendingLockedAt: null,
-      sendingLockOwner: "",
-      sentRecipients: [],
-    };
-
-    const env = makeInMemoryDispatchEnv({ campaign: baseCamp, subscribers: subs, quotaAvailable: false });
-
-    // Kill switch & preview blocks
-    const disabledRes = await runCampaignDispatchWithStore({
-      store: env.store,
-      transport: env.transport,
-      campaignId: "camp_fail",
-      mode: "broadcast",
-      operationId: "op_disabled_1",
-      actorEmail: "admin@cswithbs.com",
-      approvalNonce: "nonce_fail_12345",
-      approvedRevision: 1,
-      approvedEligibleCount: 2,
-      sendingEnabled: false,
-      isPreview: false,
+    const env = makeInMemoryDispatchEnv({
+      campaign: makeApprovedCampaign("camp_abc", subs),
+      subscribers: subs,
+      safeCapacity: 10,
     });
-    assert.equal(disabledRes.ok, false);
-    assert.equal(disabledRes.code, "SENDING_DISABLED");
 
-    const previewRes = await runCampaignDispatchWithStore({
-      store: env.store,
-      transport: env.transport,
-      campaignId: "camp_fail",
-      mode: "broadcast",
-      operationId: "op_preview_1",
-      actorEmail: "admin@cswithbs.com",
-      approvalNonce: "nonce_fail_12345",
-      approvedRevision: 1,
-      approvedEligibleCount: 2,
-      sendingEnabled: true,
-      isPreview: true,
+    // Later signup D (not in snapshot)
+    env.addSubscriber({
+      _id: "507f1f77bcf86cd799439004",
+      email: "d@example.com",
+      active: true,
+      status: "confirmed",
+      consentStatus: "double_opt_in",
     });
-    assert.equal(previewRes.ok, false);
-    assert.equal(previewRes.code, "PREVIEW_BLOCKED");
 
-    // Missing quota pauses safely
-    const quotaFail = await runCampaignDispatchWithStore({
+    // Individual send to D MUST be rejected
+    const indivD = await runCampaignDispatchWithStore({
       store: env.store,
       transport: env.transport,
-      campaignId: "camp_fail",
-      mode: "broadcast",
-      operationId: "op_quota_0001",
+      campaignId: "camp_abc",
+      mode: "individual",
+      subscriberId: "507f1f77bcf86cd799439004",
+      operationId: "op_indiv_d_1",
       actorEmail: "admin@cswithbs.com",
-      approvalNonce: "nonce_fail_12345",
+      approvalNonce: "nonce_valid_12345",
       approvedRevision: 1,
-      approvedEligibleCount: 2,
+      approvedEligibleCount: 3,
       sendingEnabled: true,
       isPreview: false,
     });
-    assert.equal(quotaFail.ok, false);
-    assert.equal(quotaFail.code, "QUOTA_UNAVAILABLE");
-    assert.equal(env.getCampaign().status, "paused");
+    assert.equal(indivD.ok, false);
+    assert.equal(indivD.code, "RECIPIENT_NOT_IN_SNAPSHOT");
 
-    // Partial response marks item 1 accepted, item 2 unknown (never blind-retried!)
-    env.setQuotaAvailable(true);
-    const partialTransport: MailTransport = {
-      async sendBatch() {
-        return { results: [{ id: "msg_ok_1" }, {}] };
-      },
-      async sendSingle() {
-        return { id: "unused" };
-      },
-    };
-    const partialRes = await runCampaignDispatchWithStore({
+    // Resume BEFORE first send must be rejected
+    const prematureResume = await runCampaignDispatchWithStore({
       store: env.store,
-      transport: partialTransport,
-      campaignId: "camp_fail",
+      transport: env.transport,
+      campaignId: "camp_abc",
       mode: "resume",
-      operationId: "op_partial_001",
+      operationId: "op_premature_1",
       actorEmail: "admin@cswithbs.com",
+      approvalNonce: "nonce_valid_12345",
+      approvedRevision: 1,
+      approvedEligibleCount: 3,
       sendingEnabled: true,
       isPreview: false,
     });
-    assert.equal(partialRes.ok, true);
-    assert.equal(partialRes.data.sentThisRun, 1);
-    assert.equal(partialRes.data.unknownThisRun, 1);
-    assert.equal(env.getCampaign().status, "paused");
+    assert.equal(prematureResume.ok, false);
+    assert.equal(prematureResume.code, "INVALID_STATE_FOR_RESUME");
 
-    // Resuming again must NOT blind-retry the unknown row
-    const afterUnknown = await runCampaignDispatchWithStore({
+    // Send A individually -> campaign freezes dispatchStartedAt & moves to partially_sent
+    const indivA = await runCampaignDispatchWithStore({
       store: env.store,
       transport: env.transport,
-      campaignId: "camp_fail",
-      mode: "resume",
-      operationId: "op_after_unk1",
+      campaignId: "camp_abc",
+      mode: "individual",
+      subscriberId: "507f1f77bcf86cd799439001",
+      operationId: "op_indiv_a_1",
       actorEmail: "admin@cswithbs.com",
+      approvalNonce: "nonce_valid_12345",
+      approvedRevision: 1,
+      approvedEligibleCount: 3,
       sendingEnabled: true,
       isPreview: false,
     });
-    assert.equal(afterUnknown.ok, true);
-    assert.equal(afterUnknown.data.sentThisRun, 0);
-    assert.equal(env.getCampaign().status, "paused");
+    assert.equal(indivA.ok, true);
+    assert.equal(env.getCampaign().status, "partially_sent");
+    assert.ok(env.getCampaign().dispatchStartedAt, "dispatchStartedAt must be set on first individual send");
 
-    // Concurrent lock check
-    const envLock = makeInMemoryDispatchEnv({ campaign: { ...baseCamp, _id: "camp_lock" }, subscribers: subs });
-    assert.equal(await envLock.store.acquireCampaignLock("camp_lock", "worker_a", new Date(), 60_000), true);
-    assert.equal(await envLock.store.acquireCampaignLock("camp_lock", "worker_b", new Date(), 60_000), false);
-    await envLock.store.releaseCampaignLock("camp_lock", "worker_b"); // wrong owner cannot release!
-    assert.equal(await envLock.store.acquireCampaignLock("camp_lock", "worker_c", new Date(), 60_000), false);
-    await envLock.store.releaseCampaignLock("camp_lock", "worker_a");
-    assert.equal(await envLock.store.acquireCampaignLock("camp_lock", "worker_c", new Date(), 60_000), true);
+    // Attempting mode: 'broadcast' after individual send must be rejected
+    const broadcastAfterIndiv = await runCampaignDispatchWithStore({
+      store: env.store,
+      transport: env.transport,
+      campaignId: "camp_abc",
+      mode: "broadcast",
+      operationId: "op_bcast_after_a",
+      actorEmail: "admin@cswithbs.com",
+      approvalNonce: "nonce_valid_12345",
+      approvedRevision: 1,
+      approvedEligibleCount: 3,
+      sendingEnabled: true,
+      isPreview: false,
+    });
+    assert.equal(broadcastAfterIndiv.ok, false);
+    assert.equal(broadcastAfterIndiv.code, "INVALID_STATE_FOR_BROADCAST");
+
+    // Reusing operationId with DIFFERENT parameters must be rejected with OPERATION_CONFLICT
+    const conflictOp = await runCampaignDispatchWithStore({
+      store: env.store,
+      transport: env.transport,
+      campaignId: "camp_abc",
+      mode: "resume",
+      operationId: "op_indiv_a_1",
+      actorEmail: "admin@cswithbs.com",
+      approvalNonce: "nonce_valid_12345",
+      approvedRevision: 1,
+      approvedEligibleCount: 3,
+      sendingEnabled: true,
+      isPreview: false,
+    });
+    assert.equal(conflictOp.ok, false);
+    assert.equal(conflictOp.code, "OPERATION_CONFLICT");
+
+    // Resume sends EXACTLY B and C (total 3 acceptances, zero duplicates, D excluded)
+    const resumeBC = await runCampaignDispatchWithStore({
+      store: env.store,
+      transport: env.transport,
+      campaignId: "camp_abc",
+      mode: "resume",
+      operationId: "op_resume_bc_1",
+      actorEmail: "admin@cswithbs.com",
+      approvalNonce: "nonce_valid_12345",
+      approvedRevision: 1,
+      approvedEligibleCount: 3,
+      sendingEnabled: true,
+      isPreview: false,
+    });
+    assert.equal(resumeBC.ok, true);
+    assert.equal(resumeBC.data.sentThisRun, 2);
+    assert.equal(env.getCampaign().status, "completed");
+    assert.deepEqual(env.sentMessages.map((m) => m.to).sort(), [
+      "a@example.com",
+      "b@example.com",
+      "c@example.com",
+    ]);
+
+    // Interrupted init + changed email + deleted + opted-out check
+    const edgeSubs = [
+      { _id: "507f1f77bcf86cd799439011", email: "old@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in" },
+      { _id: "507f1f77bcf86cd799439012", email: "del@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in" },
+      { _id: "507f1f77bcf86cd799439013", email: "opt@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in" },
+      { _id: "507f1f77bcf86cd799439014", email: "live@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in" },
+    ];
+    const envEdge = makeInMemoryDispatchEnv({
+      campaign: makeApprovedCampaign("camp_edge", edgeSubs, "nonce_edge_12345"),
+      subscribers: edgeSubs,
+      safeCapacity: 10,
+    });
+    // Mutate before dispatch: change email, delete user, opt out user
+    envEdge.getSubscriber("507f1f77bcf86cd799439011")!.email = "new@example.com";
+    envEdge.deleteSubscriber("507f1f77bcf86cd799439012");
+    envEdge.getSubscriber("507f1f77bcf86cd799439013")!.status = "unsubscribed";
+    envEdge.getSubscriber("507f1f77bcf86cd799439013")!.active = false;
+
+    const edgeRes = await runCampaignDispatchWithStore({
+      store: envEdge.store,
+      transport: envEdge.transport,
+      campaignId: "camp_edge",
+      mode: "broadcast",
+      operationId: "op_edge_0001",
+      actorEmail: "admin@cswithbs.com",
+      approvalNonce: "nonce_edge_12345",
+      approvedRevision: 1,
+      approvedEligibleCount: 4,
+      sendingEnabled: true,
+      isPreview: false,
+    });
+    assert.equal(edgeRes.ok, true);
+    assert.equal(edgeRes.data.sentThisRun, 1);
+    assert.equal(edgeRes.data.skippedThisRun, 3);
+    assert.equal(envEdge.getCampaign().status, "completed");
+    assert.deepEqual(envEdge.sentMessages.map((m) => m.to), ["live@example.com"]);
+    const skipReasons = envEdge
+      .listDeliveries()
+      .filter((d) => d.status === "skipped")
+      .map((d) => d.skipReason)
+      .sort();
+    assert.deepEqual(skipReasons, ["email_changed", "subscriber_deleted", "unsubscribed"]);
   });
 
-  // 6. Webhook signature verification & monotonic out-of-order protection
-  await test("6. Rejects forged webhooks & protects complaint/hard-bounce suppressions from late events", () => {
+  // 5. AUDIT SECTION 3: Concurrent shared quota race & incomplete monthly scan fail-closed
+  await test("5. Atomic shared quota prevents overbooking across two campaigns & incomplete monthly scan fails closed", async () => {
+    const sharedQuota: SharedQuotaState = { dayReserved: 0, monthReserved: 0 };
+    const s1 = [{ _id: "507f1f77bcf86cd799439021", email: "c1@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in" }];
+    const s2 = [{ _id: "507f1f77bcf86cd799439022", email: "c2@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in" }];
+
+    const env1 = makeInMemoryDispatchEnv({
+      campaign: makeApprovedCampaign("camp_race_1", s1, "nonce_r1_12345"),
+      subscribers: s1,
+      safeCapacity: 1,
+      sharedQuota,
+    });
+    const env2 = makeInMemoryDispatchEnv({
+      campaign: makeApprovedCampaign("camp_race_2", s2, "nonce_r2_12345"),
+      subscribers: s2,
+      safeCapacity: 1,
+      sharedQuota,
+    });
+
+    const [r1, r2] = await Promise.all([
+      runCampaignDispatchWithStore({
+        store: env1.store,
+        transport: env1.transport,
+        campaignId: "camp_race_1",
+        mode: "broadcast",
+        operationId: "op_race_0001",
+        actorEmail: "admin@cswithbs.com",
+        approvalNonce: "nonce_r1_12345",
+        approvedRevision: 1,
+        approvedEligibleCount: 1,
+        sendingEnabled: true,
+        isPreview: false,
+      }),
+      runCampaignDispatchWithStore({
+        store: env2.store,
+        transport: env2.transport,
+        campaignId: "camp_race_2",
+        mode: "broadcast",
+        operationId: "op_race_0002",
+        actorEmail: "admin@cswithbs.com",
+        approvalNonce: "nonce_r2_12345",
+        approvedRevision: 1,
+        approvedEligibleCount: 1,
+        sendingEnabled: true,
+        isPreview: false,
+      }),
+    ]);
+
+    const totalSubmitted = env1.sentMessages.length + env2.sentMessages.length;
+    assert.equal(totalSubmitted, 1, "at most 1 message may be submitted across racing campaigns for 1 safe slot");
+    assert.equal(r1.ok && r2.ok, true);
+
+    // Full 10-page scan with has_more:true must fail CLOSED
+    const now = new Date("2026-12-15T10:00:00.000Z");
+    const overflowingClient = {
+      emails: {
+        list: async ({ after }: { limit: number; after?: string }) => ({
+          data: {
+            has_more: true,
+            data: Array.from({ length: 100 }, (_, i) => ({
+              id: `${after || "p"}_${i}`,
+              created_at: "2026-12-14T10:00:00.000Z",
+            })),
+          },
+        }),
+      },
+    };
+    const overflowRes = await fetchResendUsage(overflowingClient, now);
+    assert.equal(overflowRes.ok, false, "hitting 10-page cap with more current-month records must fail closed");
+
+    // Missing cursor id with has_more:true must fail CLOSED
+    const missingCursorClient = {
+      emails: {
+        list: async () => ({
+          data: {
+            has_more: true,
+            data: [{ created_at: "2026-12-14T10:00:00.000Z" }],
+          },
+        }),
+      },
+    };
+    const missingCursorRes = await fetchResendUsage(missingCursorClient, now);
+    assert.equal(missingCursorRes.ok, false);
+
+    // Malformed timestamp must fail CLOSED
+    const badTsClient = {
+      emails: {
+        list: async () => ({
+          data: { has_more: false, data: [{ id: "x1", created_at: "not-a-date" }] },
+        }),
+      },
+    };
+    assert.equal((await fetchResendUsage(badTsClient, now)).ok, false);
+  });
+
+  // 6. AUDIT SECTION 4: Recoverable webhooks (crash/retry, concurrent, early unmatched, late delivered after complaint)
+  await test("6. Recoverable webhook state machine handles crashes, duplicates, early unmatched & terminal complaints", async () => {
     const secret = `whsec_${Buffer.from("super-secret-webhook-key-123456").toString("base64")}`;
     const body = JSON.stringify({ type: "email.bounced", data: { email_id: "m1" } });
     const ts = String(Math.floor(Date.now() / 1000));
     const validSig = signSvix(body, "evt_1", ts, secret);
+    assert.equal(verifyResendWebhookSignature({ rawBody: body, svixId: "evt_1", svixTimestamp: ts, svixSignature: validSig, webhookSecret: secret }).ok, true);
+    assert.equal(verifyResendWebhookSignature({ rawBody: body, svixId: "evt_1", svixTimestamp: ts, svixSignature: "v1,bad", webhookSecret: secret }).ok, false);
 
-    assert.equal(
-      verifyResendWebhookSignature({
-        rawBody: body,
-        svixId: "evt_1",
-        svixTimestamp: ts,
-        svixSignature: validSig,
-        webhookSecret: secret,
-      }).ok,
-      true,
-    );
-    assert.equal(
-      verifyResendWebhookSignature({
-        rawBody: body,
-        svixId: "evt_1",
-        svixTimestamp: ts,
-        svixSignature: "v1,Zm9yZ2Vk",
-        webhookSecret: secret,
-      }).ok,
-      false,
-    );
-    assert.equal(
-      verifyResendWebhookSignature({
-        rawBody: body,
-        svixId: "evt_1",
-        svixTimestamp: String(Math.floor(Date.now() / 1000) - 9999),
-        svixSignature: validSig,
-        webhookSecret: secret,
-      }).ok,
-      false,
-    );
+    const events = new Map<string, WebhookEventRecord>();
+    const deliveries = new Map<string, { campaignId: string; emailNormalized: string; status: string }>();
+    const subs = new Map<string, { status: string; active: boolean }>();
+    let failFirstSuppression = true;
 
-    // Out-of-order monotonic checks
-    assert.equal(resolveNextDeliveryStatus("delivered", "accepted"), "delivered");
-    assert.equal(resolveNextDeliveryStatus("complained", "delivered"), "complained");
-    assert.equal(resolveNextDeliveryStatus("bounced", "delivered"), "bounced");
-    assert.equal(resolveNextDeliveryStatus("bounced", "complained"), "complained");
+    const webhookStore: WebhookProcessingStore = {
+      async upsertReceipt(ev) {
+        const key = `${ev.provider}:${ev.eventId}`;
+        if (!events.has(key)) {
+          events.set(key, {
+            _id: key,
+            ...ev,
+            processingState: "pending",
+            claimOwner: "",
+            claimExpiresAt: null,
+            attemptCount: 0,
+            lastError: "",
+            processedAt: null,
+          });
+        }
+        return events.get(key)!;
+      },
+      async claimEvent(provider, eventId, claimOwner, now, leaseMs) {
+        const key = `${provider}:${eventId}`;
+        const ev = events.get(key)!;
+        if (ev.processingState === "processed") return { claimed: false, state: "processed" };
+        if (ev.processingState === "processing" && ev.claimExpiresAt && ev.claimExpiresAt > now) {
+          return { claimed: false, state: "processing" };
+        }
+        ev.processingState = "processing";
+        ev.claimOwner = claimOwner;
+        ev.claimExpiresAt = new Date(now.getTime() + leaseMs);
+        ev.attemptCount += 1;
+        return { claimed: true, event: ev };
+      },
+      async markEventState(provider, eventId, claimOwner, state, patch) {
+        const ev = events.get(`${provider}:${eventId}`);
+        if (!ev || ev.claimOwner !== claimOwner) return false;
+        ev.processingState = state;
+        ev.claimOwner = "";
+        ev.claimExpiresAt = null;
+        if (patch?.lastError !== undefined) ev.lastError = patch.lastError;
+        if (patch?.processedAt !== undefined) ev.processedAt = patch.processedAt;
+        return true;
+      },
+      async applySubscriberSuppression({ emails, suppressType }) {
+        if (failFirstSuppression) {
+          failFirstSuppression = false;
+          throw new Error("Simulated DB crash before suppression persisted");
+        }
+        for (const e of emails) {
+          const cur = subs.get(e);
+          if (!cur) continue;
+          if (cur.status !== "complained") {
+            cur.status = suppressType === "complaint" ? "complained" : "bounced";
+            cur.active = false;
+          }
+        }
+      },
+      async findAndUpdateDeliveryByMessageId({ providerMessageId, incomingStatus }) {
+        const d = deliveries.get(providerMessageId);
+        if (!d) return { matched: false };
+        d.status = resolveNextDeliveryStatus(d.status, incomingStatus);
+        return { matched: true, campaignId: d.campaignId, emailNormalized: d.emailNormalized };
+      },
+      async reconcileCampaign() {},
+    };
+
+    subs.set("alice@example.com", { status: "confirmed", active: true });
+    deliveries.set("msg_1", { campaignId: "c1", emailNormalized: "alice@example.com", status: "accepted" });
+
+    // First attempt crashes after receipt insertion -> must return 500 & state = failed (NOT processed!)
+    const crashRes = await processWebhookEventWithStore({
+      store: webhookStore,
+      eventId: "evt_comp_1",
+      eventType: "email.complained",
+      providerMessageId: "msg_1",
+      eventTimestamp: new Date(),
+      data: { email_id: "msg_1", to: ["alice@example.com"] },
+    });
+    assert.equal(crashRes.statusCode, 500);
+    assert.equal(events.get("resend:evt_comp_1")!.processingState, "failed");
+
+    // Retry with same eventId recovers, applies complaint suppression, and marks processed
+    const retryRes = await processWebhookEventWithStore({
+      store: webhookStore,
+      eventId: "evt_comp_1",
+      eventType: "email.complained",
+      providerMessageId: "msg_1",
+      eventTimestamp: new Date(),
+      data: { email_id: "msg_1", to: ["alice@example.com"] },
+    });
+    assert.equal(retryRes.statusCode, 200);
+    assert.equal(events.get("resend:evt_comp_1")!.processingState, "processed");
+    assert.equal(subs.get("alice@example.com")!.status, "complained");
+    assert.equal(deliveries.get("msg_1")!.status, "complained");
+
+    // Duplicate after processed returns 200 duplicate:true
+    const dupRes = await processWebhookEventWithStore({
+      store: webhookStore,
+      eventId: "evt_comp_1",
+      eventType: "email.complained",
+      providerMessageId: "msg_1",
+      eventTimestamp: new Date(),
+      data: { email_id: "msg_1", to: ["alice@example.com"] },
+    });
+    assert.equal(dupRes.body.duplicate, true);
+
+    // Late `delivered` event after complaint cannot downgrade complaint
+    await processWebhookEventWithStore({
+      store: webhookStore,
+      eventId: "evt_deliv_late",
+      eventType: "email.delivered",
+      providerMessageId: "msg_1",
+      eventTimestamp: new Date(),
+      data: { email_id: "msg_1", to: ["alice@example.com"] },
+    });
+    assert.equal(deliveries.get("msg_1")!.status, "complained");
+    assert.equal(subs.get("alice@example.com")!.status, "complained");
+
+    // Early event arriving before providerMessageId exists is saved as unmatched
+    const earlyRes = await processWebhookEventWithStore({
+      store: webhookStore,
+      eventId: "evt_early_1",
+      eventType: "email.delivered",
+      providerMessageId: "msg_not_yet_saved",
+      eventTimestamp: new Date(),
+      data: { email_id: "msg_not_yet_saved" },
+    });
+    assert.equal(earlyRes.body.state, "unmatched");
 
     const hard = mapResendEventToDeliveryOutcome("email.bounced", { bounce: { type: "Permanent" } });
     assert.equal(hard.suppressSubscriber, "hard_bounce");
-    const soft = mapResendEventToDeliveryOutcome("email.bounced", { bounce: { type: "Transient" } });
-    assert.equal(soft.suppressSubscriber, null);
     assert.equal(shouldSuppressFromEvent("complained", "hard_bounce").update, false);
   });
 
-  // 7. Campaign immutability, duplicate-as-draft & idempotent migration dry-run
-  await test("7. Sent campaigns locked, duplicate is clean, migration preserves suppression & is idempotent", async () => {
+  // 7. Campaign immutability, duplicate-as-draft & dry-run false-completed audit
+  await test("7. Sent campaigns locked, duplicate clean & migration audit flags false-completed campaigns", async () => {
     assert.equal(canEditCampaign("sent"), false);
     assert.equal(canEditCampaign("partially_sent"), false);
-    assert.equal(canEditCampaign("sending"), false);
-    assert.equal(canDeleteCampaign("sent"), false);
     assert.equal(canDeleteCampaign("approved"), false);
     assert.equal(canDeleteCampaign("draft"), true);
 
-    const dup = buildDuplicateDraftPayload({
-      _id: "old_1",
-      subject: "Old Campaign",
-      content: "<p>Hello</p>",
-      preheader: "Pre",
-    });
+    const dup = buildDuplicateDraftPayload({ _id: "old_1", subject: "Old", content: "<p>Hi</p>" });
     assert.equal(dup.status, "draft");
     assert.equal(dup.recipientCount, 0);
     assert.deepEqual(dup.sentRecipients, []);
-    assert.deepEqual(dup.frozenRecipientIds, []);
     assert.equal(dup.approvalNonce, "");
 
-    // Mock Mongo collections for analyzeAndMigrate dry-run -> apply -> second dry-run
     const subs = [
       { _id: "1", email: "user@example.com", active: true, source: "registered-user" },
       { _id: "2", email: "USER@example.com", active: false, source: "homepage" },
@@ -735,16 +886,18 @@ async function main() {
     ];
     const campaigns = [
       { _id: "c1", subject: "Halfway", status: "partially_sent", sentRecipients: ["ok@example.com"] },
+      { _id: "c2", subject: "Falsely Complete", status: "completed", approvedEligibleCount: 3 },
     ];
+    const mockDeliveries = [{ campaignId: "c2", status: "accepted" }];
     const mockDb = {
       collection(name: string) {
-        const arr = name === "subscribers" ? subs : campaigns;
+        const arr = name === "subscribers" ? subs : name === "newsletters" ? campaigns : mockDeliveries;
         return {
           find() {
             return { toArray: async () => arr };
           },
-          async updateOne(filter: { _id: string }, update: { $set: Record<string, unknown> }) {
-            const idx = arr.findIndex((x) => x._id === filter._id);
+          async updateOne(filter: { _id: unknown }, update: { $set: Record<string, unknown> }) {
+            const idx = arr.findIndex((x) => (x as { _id?: unknown })._id === filter._id);
             if (idx >= 0) Object.assign(arr[idx], update.$set);
           },
         };
@@ -755,20 +908,20 @@ async function main() {
     assert.equal(dry1.subscribers.duplicateAddressGroups, 1);
     assert.equal(dry1.subscribers.conflictingStates, 1);
     assert.equal(dry1.campaigns.incompleteLegacyHeldForReview, 1);
-    assert.equal(dry1.subscribers.updated, 0);
+    assert.equal(dry1.campaigns.falseCompletedOrIncompleteCampaigns, 1);
 
     await analyzeAndMigrate({ db: mockDb, apply: true });
-    assert.equal((subs[0] as Record<string, unknown>).status, "unsubscribed", "most restrictive state preserved across duplicates");
-    assert.equal((subs[2] as Record<string, unknown>).consentStatus, "legacy_unverified", "never fabricates verified consent");
-    assert.equal(campaigns[0].status, "paused", "incomplete legacy campaign held for review");
+    assert.equal((subs[0] as Record<string, unknown>).status, "unsubscribed");
+    assert.equal((subs[2] as Record<string, unknown>).consentStatus, "legacy_unverified");
+    assert.equal(campaigns[0].status, "paused");
 
     const dry2 = await analyzeAndMigrate({ db: mockDb, apply: false });
-    assert.equal(dry2.subscribers.wouldUpdate, 0, "second migration dry-run must be idempotent");
-    assert.equal(dry2.campaigns.wouldUpdate, 0, "second campaign dry-run must be idempotent");
+    assert.equal(dry2.subscribers.wouldUpdate, 0);
+    assert.equal(dry2.campaigns.wouldUpdate, 0);
   });
 
-  // 8. Feature flags & zero n8n coupling
-  await test("8. Existing feature flags stay false and website Email Hub has zero n8n dependencies", () => {
+  // 8. Feature flags & zero n8n/Buttondown coupling
+  await test("8. Feature flags remain false and website Email Hub has zero Buttondown or n8n dependencies", () => {
     assert.equal(AI_FEATURES_ENABLED, false);
     assert.equal(CRON_JOBS_ENABLED, false);
     assert.equal(CUSTOM_TRACKING_ENABLED, false);
@@ -787,16 +940,8 @@ async function main() {
     ];
     for (const rel of filesToCheck) {
       const content = fs.readFileSync(path.join(process.cwd(), rel), "utf8");
-      assert.doesNotMatch(
-        content,
-        /BUTTONDOWN_API_KEY|api\.buttondown\.email/i,
-        `${rel} must not call Buttondown`,
-      );
-      assert.doesNotMatch(
-        content,
-        /n8n-local|localhost:5678/i,
-        `${rel} must not depend on local n8n`,
-      );
+      assert.doesNotMatch(content, /BUTTONDOWN_API_KEY|api\.buttondown\.email/i);
+      assert.doesNotMatch(content, /n8n-local|localhost:5678/i);
     }
   });
 

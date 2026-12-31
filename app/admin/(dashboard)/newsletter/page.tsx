@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Button } from "@/app/components/ui/Button";
 import { EmailEditor } from "./components/EmailEditor/EmailEditor";
 import { useToast } from "@/app/context/ToastContext";
@@ -74,6 +74,7 @@ type Newsletter = {
   approvedRevision?: number | null;
   approvedEligibleCount?: number;
   approvalNonce?: string;
+  dispatchStartedAt?: string | null;
   pauseReason?: string;
   sentAt?: string;
   recipientCount?: number;
@@ -250,7 +251,25 @@ export default function NewsletterPage() {
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const isLocked = currentCampaign ? LOCKED_STATUSES.has(currentCampaign.status) : false;
+  const isLocked = currentCampaign
+    ? LOCKED_STATUSES.has(currentCampaign.status) || Boolean(currentCampaign.dispatchStartedAt)
+    : false;
+  const pendingOperationRef = useRef<{ key: string; id: string } | null>(null);
+
+  const getStableOperationId = (actionKey: string, prefix: string): string => {
+    if (pendingOperationRef.current?.key === actionKey) {
+      return pendingOperationRef.current.id;
+    }
+    const nextId = makeOperationId(prefix);
+    pendingOperationRef.current = { key: actionKey, id: nextId };
+    return nextId;
+  };
+
+  const clearStableOperationId = (actionKey: string) => {
+    if (pendingOperationRef.current?.key === actionKey) {
+      pendingOperationRef.current = null;
+    }
+  };
 
   const pausedCampaigns = useMemo(
     () => newsletters.filter((n) => n.status === "paused"),
@@ -612,26 +631,48 @@ export default function NewsletterPage() {
   };
 
   const handleDispatchBatch = async (mode: "broadcast" | "resume", campaignObj?: Newsletter) => {
-    const targetId = campaignObj?._id || draftId;
+    const target = campaignObj || currentCampaign;
+    const targetId = target?._id || draftId;
     if (!targetId) return;
+
+    const approvedRevision =
+      mode === "broadcast" && audienceReview
+        ? audienceReview.approvedRevision
+        : target?.approvedRevision ?? null;
+    const approvalNonce =
+      mode === "broadcast" && audienceReview
+        ? audienceReview.approvalNonce
+        : target?.approvalNonce || "";
+    const approvedEligibleCount =
+      mode === "broadcast" && audienceReview
+        ? audienceReview.approvedEligibleCount
+        : target?.approvedEligibleCount ?? 0;
+
+    if (!approvalNonce || !approvedRevision || !approvedEligibleCount) {
+      showToast("Missing approval snapshot. Open audience review and approve first.", "error");
+      return;
+    }
+
+    const effectiveBatchLimit = Math.max(
+      1,
+      Math.min(
+        batchLimitInput,
+        (mode === "broadcast" ? audienceReview?.maxBatchSize : quota?.maxBatchSize) || 50,
+      ),
+    );
+    const actionKey = `${mode}:${targetId}:${approvedRevision}:${approvalNonce}:${effectiveBatchLimit}`;
+    const operationId = getStableOperationId(actionKey, mode === "broadcast" ? "bcast" : "resume");
 
     setIsWorking(true);
     try {
-      const body =
-        mode === "broadcast" && audienceReview
-          ? {
-              mode: "broadcast",
-              operationId: makeOperationId("bcast"),
-              approvalNonce: audienceReview.approvalNonce,
-              approvedRevision: audienceReview.approvedRevision,
-              approvedEligibleCount: audienceReview.approvedEligibleCount,
-              batchLimit: Math.max(1, Math.min(batchLimitInput, audienceReview.maxBatchSize || 50)),
-            }
-          : {
-              mode: "resume",
-              operationId: makeOperationId("resume"),
-              batchLimit: Math.max(1, Math.min(batchLimitInput, quota?.maxBatchSize || 50)),
-            };
+      const body = {
+        mode,
+        operationId,
+        approvalNonce,
+        approvedRevision,
+        approvedEligibleCount,
+        batchLimit: effectiveBatchLimit,
+      };
 
       const res = await fetch(`/api/admin/newsletter/${targetId}/send`, {
         method: "POST",
@@ -640,8 +681,13 @@ export default function NewsletterPage() {
       });
       const data = await res.json();
       if (!res.ok) {
+        // Keep stable operationId on 409/5xx/network retryable failures so retry is idempotent
+        if (res.status < 500 && res.status !== 409) {
+          clearStableOperationId(actionKey);
+        }
         showToast(data.error || "Batch dispatch paused/blocked.", "error");
       } else {
+        clearStableOperationId(actionKey);
         showToast(
           `Sent: ${data.sentThisRun ?? 0}, Skipped: ${data.skippedThisRun ?? 0}, Remaining: ${data.remainingCount ?? 0}`,
           data.unknownThisRun > 0 ? "error" : "success",
@@ -650,7 +696,8 @@ export default function NewsletterPage() {
       }
       await Promise.all([fetchNewsletters(), fetchQuota()]);
     } catch {
-      showToast("Network error during batch dispatch.", "error");
+      // Intentionally preserve pendingOperationRef so clicking retry reuses the exact same operationId!
+      showToast("Network error during batch dispatch. Retrying will reuse the same safe operation ID.", "error");
     } finally {
       setIsWorking(false);
     }

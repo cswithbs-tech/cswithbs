@@ -44,9 +44,17 @@ export async function analyzeAndMigrate({
 }) {
   const subCol = db.collection("subscribers");
   const nlCol = db.collection("newsletters");
+  const delCol = db.collection("newsletterdeliveries");
 
   const subscribers = await subCol.find({}).toArray();
   const newsletters = await nlCol.find({}).toArray();
+  const deliveries = await delCol.find({}).toArray();
+  const deliveryCountByCampaign = new Map<string, number>();
+  for (const d of deliveries) {
+    const cid = String(d.campaignId || "");
+    if (!cid) continue;
+    deliveryCountByCampaign.set(cid, (deliveryCountByCampaign.get(cid) || 0) + 1);
+  }
 
   const byNormalized = new Map<string, Array<Record<string, unknown>>>();
   const report = {
@@ -66,6 +74,7 @@ export async function analyzeAndMigrate({
       totalScanned: newsletters.length,
       legacySentRecipientsPresent: 0,
       incompleteLegacyHeldForReview: 0,
+      falseCompletedOrIncompleteCampaigns: 0,
       alreadyMigrated: 0,
       wouldUpdate: 0,
       updated: 0,
@@ -187,6 +196,16 @@ export async function analyzeAndMigrate({
     const status = String(n.status || "draft");
     const isIncompleteLegacy =
       status === "partially_sent" || status === "sending" || status === "scheduled";
+
+    const approvedCount = Number(n.approvedEligibleCount || 0);
+    const actualDeliveries = deliveryCountByCampaign.get(String(n._id || "")) || 0;
+    const isFalseComplete =
+      (status === "completed" || status === "sent") &&
+      approvedCount > 0 &&
+      actualDeliveries < approvedCount;
+    if (isFalseComplete) {
+      report.campaigns.falseCompletedOrIncompleteCampaigns += 1;
+    }
 
     const patch: Record<string, unknown> = {};
     if (typeof n.revision !== "number") patch.revision = 1;

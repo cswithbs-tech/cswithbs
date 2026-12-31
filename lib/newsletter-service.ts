@@ -1,9 +1,11 @@
 import crypto from "node:crypto";
 import mongoose from "mongoose";
 import { resend, SENDER_NEWSLETTER } from "@/lib/email";
+import EmailWebhookEvent from "@/models/EmailWebhookEvent";
 import Newsletter from "@/models/Newsletter";
 import NewsletterDelivery from "@/models/NewsletterDelivery";
 import NewsletterOperation from "@/models/NewsletterOperation";
+import NewsletterQuotaBucket from "@/models/NewsletterQuotaBucket";
 import Subscriber from "@/models/Subscriber";
 import User from "@/models/User";
 import {
@@ -43,6 +45,7 @@ import {
   type QuotaSummary,
 } from "./newsletter-quota";
 import { renderNewsletterEmail } from "./newsletter-render";
+import { computeSendRequestFingerprint } from "./newsletter-security";
 import { signRecipientToken } from "./newsletter-tokens";
 
 export interface ServiceResult<T> {
@@ -60,6 +63,11 @@ export interface ServiceError {
 }
 
 export type ServiceOutcome<T> = ServiceResult<T> | ServiceError;
+
+export interface FrozenRecipientEntry {
+  subscriberId: string;
+  emailNormalized: string;
+}
 
 /**
  * Default live Resend transport adapter (supports headers, plain text, and idempotencyKey).
@@ -103,7 +111,9 @@ export function createResendMailTransport(client = resend): MailTransport | null
       return {
         results: messages.map((_m, idx) => {
           const item = items[idx] as { id?: string } | undefined;
-          return item?.id ? { id: String(item.id) } : { error: "Missing message ID in batch response." };
+          return item?.id
+            ? { id: String(item.id) }
+            : { error: "Missing message ID in batch response." };
         }),
       };
     },
@@ -139,8 +149,6 @@ export function createResendMailTransport(client = resend): MailTransport | null
 
 /**
  * Pure reusable server function to create a sanitized newsletter draft.
- * Deliberately separated from rendering, eligibility, and dispatch so a future
- * external integration can reuse draft creation alone without send access.
  */
 export async function createNewsletterDraft(input: DraftInput): Promise<
   ServiceOutcome<{ newsletter: Record<string, unknown> }>
@@ -162,6 +170,9 @@ export async function createNewsletterDraft(input: DraftInput): Promise<
     status: "draft",
     revision: 1,
     frozenRecipientIds: [],
+    frozenRecipients: [],
+    approvalSnapshotComplete: false,
+    dispatchStartedAt: null,
     approvedAt: null,
     approvedBy: "",
     approvedRevision: null,
@@ -186,40 +197,126 @@ export async function getAdminEmailSet(): Promise<Set<string>> {
   );
 }
 
+/**
+ * Reads active shared quota reservations from NewsletterQuotaBucket.
+ */
 export async function getActiveReservations(now: Date = new Date()): Promise<{
   reservedToday: number;
   reservedThisMonth: number;
 }> {
-  const dateKey = getUtcDateKey(now);
-  const monthKey = getUtcMonthKey(now);
-
-  const [dailyRows, monthlyRows] = await Promise.all([
-    NewsletterOperation.aggregate([
-      {
-        $match: {
-          status: { $in: ["reserved", "running"] },
-          reservationDateKey: dateKey,
-          $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
-        },
-      },
-      { $group: { _id: null, total: { $sum: "$reservedCount" } } },
-    ]),
-    NewsletterOperation.aggregate([
-      {
-        $match: {
-          status: { $in: ["reserved", "running"] },
-          reservationMonthKey: monthKey,
-          $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
-        },
-      },
-      { $group: { _id: null, total: { $sum: "$reservedCount" } } },
-    ]),
+  const dayKey = `day:${getUtcDateKey(now)}`;
+  const monthKey = `month:${getUtcMonthKey(now)}`;
+  const [dayDoc, monthDoc] = await Promise.all([
+    NewsletterQuotaBucket.findOne({ key: dayKey }).select("reservedCount").lean(),
+    NewsletterQuotaBucket.findOne({ key: monthKey }).select("reservedCount").lean(),
   ]);
 
   return {
-    reservedToday: Number(dailyRows?.[0]?.total || 0),
-    reservedThisMonth: Number(monthlyRows?.[0]?.total || 0),
+    reservedToday: Math.max(0, Number((dayDoc as { reservedCount?: number } | null)?.reservedCount || 0)),
+    reservedThisMonth: Math.max(0, Number((monthDoc as { reservedCount?: number } | null)?.reservedCount || 0)),
   };
+}
+
+/**
+ * Atomically reserves `count` slots across BOTH daily and monthly shared quota buckets.
+ * Fails cleanly without overbooking even when multiple campaigns or tests race concurrently.
+ */
+export async function reserveSharedQuotaAtomically(params: {
+  count: number;
+  dailyLimit: number;
+  monthlyLimit: number;
+  transactionalReserve: number;
+  sentToday: number;
+  receivedToday: number;
+  sentThisMonth: number;
+  enforceTransactionalReserve: boolean;
+  now: Date;
+}): Promise<{ ok: true; dayKey: string; monthKey: string; count: number } | { ok: false; reason: string }> {
+  const { count } = params;
+  if (count <= 0) return { ok: false, reason: "Invalid reservation count." };
+
+  const dayKey = `day:${getUtcDateKey(params.now)}`;
+  const monthKey = `month:${getUtcMonthKey(params.now)}`;
+
+  const maxDailyReservations =
+    params.dailyLimit -
+    params.sentToday -
+    params.receivedToday -
+    (params.enforceTransactionalReserve ? params.transactionalReserve : 0);
+  const maxMonthlyReservations = params.monthlyLimit - params.sentThisMonth;
+
+  if (maxDailyReservations < count || maxMonthlyReservations < count) {
+    return { ok: false, reason: "Insufficient safe shared quota capacity." };
+  }
+
+  // Ensure bucket docs exist safely before conditional $inc
+  await Promise.all([
+    NewsletterQuotaBucket.updateOne(
+      { key: dayKey },
+      { $setOnInsert: { key: dayKey, reservedCount: 0 } },
+      { upsert: true },
+    ).catch((err) => {
+      if ((err as { code?: number })?.code !== 11000) throw err;
+    }),
+    NewsletterQuotaBucket.updateOne(
+      { key: monthKey },
+      { $setOnInsert: { key: monthKey, reservedCount: 0 } },
+      { upsert: true },
+    ).catch((err) => {
+      if ((err as { code?: number })?.code !== 11000) throw err;
+    }),
+  ]);
+
+  const dayRes = await NewsletterQuotaBucket.findOneAndUpdate(
+    {
+      key: dayKey,
+      reservedCount: { $lte: maxDailyReservations - count },
+    },
+    { $inc: { reservedCount: count }, $set: { updatedAt: params.now } },
+    { returnDocument: "after" },
+  ).lean();
+
+  if (!dayRes) {
+    return { ok: false, reason: "Daily shared quota reservation capacity exhausted." };
+  }
+
+  const monthRes = await NewsletterQuotaBucket.findOneAndUpdate(
+    {
+      key: monthKey,
+      reservedCount: { $lte: maxMonthlyReservations - count },
+    },
+    { $inc: { reservedCount: count }, $set: { updatedAt: params.now } },
+    { returnDocument: "after" },
+  ).lean();
+
+  if (!monthRes) {
+    // Roll back daily slot immediately if monthly reservation failed
+    await NewsletterQuotaBucket.updateOne(
+      { key: dayKey, reservedCount: { $gte: count } },
+      { $inc: { reservedCount: -count } },
+    );
+    return { ok: false, reason: "Monthly shared quota reservation capacity exhausted." };
+  }
+
+  return { ok: true, dayKey, monthKey, count };
+}
+
+export async function releaseSharedQuota(
+  dayKey: string,
+  monthKey: string,
+  count: number,
+): Promise<void> {
+  if (count <= 0) return;
+  await Promise.all([
+    NewsletterQuotaBucket.updateOne(
+      { key: dayKey, reservedCount: { $gte: count } },
+      { $inc: { reservedCount: -count } },
+    ).catch(() => {}),
+    NewsletterQuotaBucket.updateOne(
+      { key: monthKey, reservedCount: { $gte: count } },
+      { $inc: { reservedCount: -count } },
+    ).catch(() => {}),
+  ]);
 }
 
 export async function getNewsletterQuotaSummary(params?: {
@@ -281,10 +378,21 @@ export async function updateNewsletterDraft(params: {
     return { ok: false, error: "Newsletter not found.", code: "NOT_FOUND", status: 404 };
   }
 
-  if (!canEditCampaign(existing.status)) {
+  // Freeze editing once dispatch has started (including individual mode!)
+  if (!canEditCampaign(existing.status) || existing.dispatchStartedAt) {
     return {
       ok: false,
-      error: `Campaign cannot be edited in '${existing.status}' state. Use 'Duplicate as new draft' to make corrections.`,
+      error: `Campaign cannot be edited after dispatch has started ('${existing.status}'). Use 'Duplicate as new draft' to make corrections.`,
+      code: "CAMPAIGN_LOCKED",
+      status: 409,
+    };
+  }
+
+  const hasDeliveries = await NewsletterDelivery.exists({ campaignId: existing._id });
+  if (hasDeliveries) {
+    return {
+      ok: false,
+      error: "Campaign already has delivery records and is locked. Use 'Duplicate as new draft'.",
       code: "CAMPAIGN_LOCKED",
       status: 409,
     };
@@ -329,11 +437,12 @@ export async function updateNewsletterDraft(params: {
     };
   }
 
-  // Atomic optimistic concurrency update; ANY edit invalidates prior approval!
+  // Atomic optimistic concurrency update; ANY edit invalidates prior approval & snapshot!
   const updated = await Newsletter.findOneAndUpdate(
     {
       _id: existing._id,
       revision: currentRevision,
+      dispatchStartedAt: null,
       status: { $in: ["draft", "approved", "paused", "scheduled"] },
     },
     {
@@ -346,6 +455,8 @@ export async function updateNewsletterDraft(params: {
         approvedEligibleCount: 0,
         approvalNonce: "",
         frozenRecipientIds: [],
+        frozenRecipients: [],
+        approvalSnapshotComplete: false,
         pauseReason: "",
       },
       $inc: { revision: 1 },
@@ -356,7 +467,7 @@ export async function updateNewsletterDraft(params: {
   if (!updated) {
     return {
       ok: false,
-      error: "Draft changed concurrently. Reload and try again.",
+      error: "Draft changed concurrently or dispatch started. Reload and try again.",
       code: "STALE_REVISION",
       status: 409,
     };
@@ -386,10 +497,20 @@ export async function approveNewsletterCampaign(params: {
   if (!existing) {
     return { ok: false, error: "Newsletter not found.", code: "NOT_FOUND", status: 404 };
   }
-  if (!canEditCampaign(existing.status)) {
+  if (!canEditCampaign(existing.status) || existing.dispatchStartedAt) {
     return {
       ok: false,
-      error: `Campaign cannot be approved from '${existing.status}' state.`,
+      error: `Campaign cannot be re-approved after dispatch has started ('${existing.status}').`,
+      code: "CAMPAIGN_LOCKED",
+      status: 409,
+    };
+  }
+
+  const hasDeliveries = await NewsletterDelivery.exists({ campaignId: existing._id });
+  if (hasDeliveries) {
+    return {
+      ok: false,
+      error: "Campaign already has delivery records and cannot be re-approved.",
       code: "CAMPAIGN_LOCKED",
       status: 409,
     };
@@ -434,15 +555,44 @@ export async function approveNewsletterCampaign(params: {
     };
   }
 
+  // Build immutable snapshot binding each subscriberId -> normalized email at approval time
+  const frozenRecipients: Array<{
+    subscriberId: mongoose.Types.ObjectId;
+    emailNormalized: string;
+  }> = [];
+  const seenIds = new Set<string>();
+  const seenEmails = new Set<string>();
+
+  for (let i = 0; i < audience.eligibleIds.length; i++) {
+    const sid = audience.eligibleIds[i];
+    const emailNorm = normalizeEmail(audience.eligibleEmails[i]);
+    if (!mongoose.Types.ObjectId.isValid(sid) || !emailNorm) continue;
+    if (seenIds.has(sid) || seenEmails.has(emailNorm)) continue;
+    seenIds.add(sid);
+    seenEmails.add(emailNorm);
+    frozenRecipients.push({
+      subscriberId: new mongoose.Types.ObjectId(sid),
+      emailNormalized: emailNorm,
+    });
+  }
+
+  if (frozenRecipients.length === 0) {
+    return {
+      ok: false,
+      error: "Could not build a valid approval snapshot.",
+      code: "SNAPSHOT_FAILED",
+      status: 500,
+    };
+  }
+
   const approvalNonce = generateApprovalNonce();
-  const frozenIds = audience.eligibleIds
-    .filter((sid) => mongoose.Types.ObjectId.isValid(sid))
-    .map((sid) => new mongoose.Types.ObjectId(sid));
+  const frozenIds = frozenRecipients.map((r) => r.subscriberId);
 
   const updated = await Newsletter.findOneAndUpdate(
     {
       _id: existing._id,
       revision: currentRevision,
+      dispatchStartedAt: null,
       status: { $in: ["draft", "approved", "paused", "scheduled"] },
     },
     {
@@ -451,13 +601,15 @@ export async function approveNewsletterCampaign(params: {
         audienceMode,
         targetTopics,
         frozenRecipientIds: frozenIds,
+        frozenRecipients,
+        approvalSnapshotComplete: true,
         approvedAt: new Date(),
         approvedBy: normalizeEmail(params.actorEmail),
         approvedRevision: currentRevision,
-        approvedEligibleCount: frozenIds.length,
+        approvedEligibleCount: frozenRecipients.length,
         approvalNonce,
         pauseReason: "",
-        "deliverySummary.remaining": frozenIds.length,
+        "deliverySummary.remaining": frozenRecipients.length,
       },
     },
     { returnDocument: "after" },
@@ -483,37 +635,129 @@ export async function approveNewsletterCampaign(params: {
   };
 }
 
+/**
+ * Reconciles any early unmatched Resend webhook events that arrived BEFORE
+ * `providerMessageId` was saved on the NewsletterDelivery ledger row.
+ */
+export async function reconcileUnmatchedWebhooksForMessage(
+  providerMessageId: string,
+  deliveryId: string,
+  emailNormalized: string,
+  now: Date = new Date(),
+): Promise<void> {
+  if (!providerMessageId) return;
+  const unmatched = await EmailWebhookEvent.find({
+    provider: "resend",
+    providerMessageId,
+    processingState: "unmatched",
+  })
+    .limit(10)
+    .lean();
+
+  if (!unmatched.length) return;
+
+  for (const rawEv of unmatched) {
+    const ev = rawEv as Record<string, unknown>;
+    const outcome = String(ev.mappedOutcome || "");
+    const suppressType = String(ev.suppressType || "");
+    const bounceType = String(ev.bounceType || "");
+
+    if (outcome) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const cur = await NewsletterDelivery.findById(deliveryId)
+          .select("status acceptedAt deliveredAt bouncedAt complainedAt failedAt")
+          .lean();
+        if (!cur) break;
+        const c = cur as Record<string, unknown>;
+        const curStatus = String(c.status || "pending");
+        const nextStatus = resolveNextDeliveryStatus(curStatus, outcome);
+        const setFields: Record<string, unknown> = { lastEventAt: now };
+        if (nextStatus !== curStatus) {
+          setFields.status = nextStatus;
+          if (nextStatus === "accepted" && !c.acceptedAt) setFields.acceptedAt = now;
+          if (nextStatus === "delivered" && !c.deliveredAt) setFields.deliveredAt = now;
+          if (nextStatus === "bounced" && !c.bouncedAt) setFields.bouncedAt = now;
+          if (nextStatus === "complained" && !c.complainedAt) setFields.complainedAt = now;
+          if (nextStatus === "failed" && !c.failedAt) setFields.failedAt = now;
+        }
+        const ok = await NewsletterDelivery.findOneAndUpdate(
+          { _id: deliveryId, status: curStatus },
+          { $set: setFields },
+        );
+        if (ok) break;
+      }
+    }
+
+    if (suppressType === "complaint" || suppressType === "hard_bounce") {
+      await Subscriber.updateOne(
+        suppressType === "complaint"
+          ? { email: emailNormalized }
+          : { email: emailNormalized, status: { $ne: "complained" } },
+        {
+          $set: {
+            status: suppressType === "complaint" ? "complained" : "bounced",
+            active: false,
+            suppressedAt: now,
+            suppressionReason: suppressType,
+            ...(bounceType === "hard" ? { bounceType: "hard" } : {}),
+            confirmTokenHash: null,
+            confirmTokenExpiresAt: null,
+            lastProviderEventAt: now,
+            lastProviderEventType: String(ev.eventType || ""),
+          },
+        },
+      );
+    }
+
+    await EmailWebhookEvent.updateOne(
+      { _id: ev._id, processingState: "unmatched" },
+      { $set: { processingState: "processed", outcome: outcome || "reconciled", processedAt: now } },
+    );
+  }
+}
+
 export async function reconcileCampaignState(campaignId: string): Promise<{
   summary: ReturnType<typeof computeDeliverySummaryFromStatuses>;
   status: string;
   recipientCount: number;
 }> {
   const objId = new mongoose.Types.ObjectId(campaignId);
-  const deliveries = await NewsletterDelivery.find(
-    { campaignId: objId },
-    "status",
-  ).lean();
+  const [deliveries, campaign] = await Promise.all([
+    NewsletterDelivery.find({ campaignId: objId }, "status").lean(),
+    Newsletter.findById(objId).lean(),
+  ]);
 
+  const c = (campaign || {}) as Record<string, unknown>;
   const summary = computeDeliverySummaryFromStatuses(
     deliveries as Array<{ status: string }>,
   );
-  const campaign = await Newsletter.findById(objId).lean();
+
+  const expectedTotal = Math.max(
+    Number(c.approvedEligibleCount || 0),
+    Array.isArray(c.frozenRecipients) ? c.frozenRecipients.length : 0,
+  );
+  const missingCoverage = Math.max(0, expectedTotal - deliveries.length);
+  if (missingCoverage > 0) {
+    summary.remaining += missingCoverage;
+  }
+
   const sentCount =
     summary.accepted + summary.delivered + summary.bounced + summary.complained;
-  const legacySentCount = Array.isArray((campaign as { sentRecipients?: string[] } | null)?.sentRecipients)
-    ? new Set(
-        ((campaign as { sentRecipients?: string[] }).sentRecipients || []).map((e) =>
-          normalizeEmail(e),
-        ),
-      ).size
+  const legacySentCount = Array.isArray(c.sentRecipients)
+    ? new Set((c.sentRecipients as string[]).map((e) => normalizeEmail(e))).size
     : 0;
   const recipientCount = Math.max(sentCount, legacySentCount);
 
-  let nextStatus = String((campaign as { status?: string } | null)?.status || "draft");
+  let nextStatus = String(c.status || "draft");
   if (deliveries.length > 0 && nextStatus !== "archived") {
-    if (summary.remaining === 0 && summary.unknown === 0 && summary.failed === 0) {
+    if (
+      missingCoverage === 0 &&
+      summary.remaining === 0 &&
+      summary.unknown === 0 &&
+      summary.failed === 0
+    ) {
       nextStatus = "completed";
-    } else if (summary.unknown > 0) {
+    } else if (summary.unknown > 0 || missingCoverage > 0) {
       nextStatus = "paused";
     } else if (sentCount > 0 || summary.skipped > 0) {
       nextStatus = nextStatus === "paused" ? "paused" : "partially_sent";
@@ -548,6 +792,9 @@ export interface CampaignRecord {
   audienceMode: "all_confirmed" | "topic_segment";
   targetTopics: string[];
   frozenRecipientIds: string[];
+  frozenRecipients: FrozenRecipientEntry[];
+  approvalSnapshotComplete: boolean;
+  dispatchStartedAt: Date | null;
   approvedAt: Date | null;
   approvedBy: string;
   approvedRevision: number | null;
@@ -588,6 +835,7 @@ export interface OperationRecord {
   campaignId: string;
   operationId: string;
   mode: "test" | "individual" | "broadcast" | "resume";
+  requestFingerprint: string;
   requestedBy: string;
   batchLimit: number;
   reservedCount: number;
@@ -601,18 +849,84 @@ export interface OperationRecord {
 export interface DispatchStore {
   getCampaign(id: string): Promise<CampaignRecord | null>;
   getAdminEmails(): Promise<Set<string>>;
-  getSubscribersByIds(ids: string[]): Promise<Array<SubscriberLike & { _id: string; name?: string; tokenVersion?: number }>>;
+  getSubscribersByIds(
+    ids: string[],
+  ): Promise<Array<SubscriberLike & { _id: string; name?: string; tokenVersion?: number }>>;
   getUserNamesByEmails(emails: string[]): Promise<Map<string, string>>;
   getExistingOperation(campaignId: string, operationId: string): Promise<OperationRecord | null>;
-  createOperationReservation(op: OperationRecord): Promise<{ created: true } | { created: false; existing: OperationRecord | null }>;
+  createOperationReservation(
+    op: OperationRecord,
+  ): Promise<{ created: true } | { created: false; existing: OperationRecord | null }>;
   updateOperation(campaignId: string, operationId: string, patch: Partial<OperationRecord>): Promise<void>;
   acquireCampaignLock(campaignId: string, owner: string, now: Date, ttlMs: number): Promise<boolean>;
   releaseCampaignLock(campaignId: string, owner: string): Promise<void>;
-  updateCampaign(campaignId: string, patch: Record<string, unknown>, addSentEmails?: string[]): Promise<void>;
-  ensureDeliveryRows(campaignId: string, rows: Array<{ subscriberId: string; emailNormalized: string; batchIndex: number }>): Promise<void>;
+  updateCampaignIfOwner(
+    campaignId: string,
+    owner: string,
+    patch: Record<string, unknown>,
+    addSentEmails?: string[],
+  ): Promise<boolean>;
+  ensureDeliveryRows(
+    campaignId: string,
+    rows: Array<{ subscriberId: string; emailNormalized: string; batchIndex: number }>,
+  ): Promise<void>;
   listDeliveries(campaignId: string): Promise<DeliveryRecord[]>;
-  updateDelivery(id: string, patch: Partial<DeliveryRecord>, incAttempt?: boolean): Promise<void>;
+  updateDeliveryIfOwner(
+    id: string,
+    owner: string | null,
+    patch: Partial<DeliveryRecord>,
+    incAttempt?: boolean,
+  ): Promise<boolean>;
   getQuotaSummary(now: Date): Promise<QuotaSummary>;
+  reserveQuota(params: {
+    count: number;
+    quota: QuotaSummary;
+    enforceTransactionalReserve: boolean;
+    now: Date;
+  }): Promise<{ ok: true; dayKey: string; monthKey: string; count: number } | { ok: false; reason: string }>;
+  releaseQuota(dayKey: string, monthKey: string, count: number): Promise<void>;
+  reconcileUnmatchedWebhooks?(providerMessageId: string, deliveryId: string, emailNormalized: string, now: Date): Promise<void>;
+}
+
+const SNAPSHOT_INIT_CHUNK_SIZE = 100;
+
+async function ensureSnapshotCoverage(params: {
+  store: DispatchStore;
+  campaign: CampaignRecord;
+  maxBatchSize: number;
+}): Promise<{ ok: true; deliveries: DeliveryRecord[] } | { ok: false; reason: string; deliveries: DeliveryRecord[] }> {
+  const { store, campaign, maxBatchSize } = params;
+  const snapshot = [...campaign.frozenRecipients].sort((a, b) =>
+    a.subscriberId.localeCompare(b.subscriberId),
+  );
+
+  // Repair missing rows in bounded chunks; $setOnInsert preserves ALL existing delivery evidence
+  const existingDeliveries = await store.listDeliveries(campaign._id);
+  const existingSubIds = new Set(existingDeliveries.map((d) => d.subscriberId));
+  const missing = snapshot
+    .map((entry, idx) => ({
+      subscriberId: entry.subscriberId,
+      emailNormalized: normalizeEmail(entry.emailNormalized),
+      batchIndex: Math.floor(idx / maxBatchSize),
+    }))
+    .filter((entry) => !existingSubIds.has(entry.subscriberId));
+
+  for (let i = 0; i < missing.length; i += SNAPSHOT_INIT_CHUNK_SIZE) {
+    const chunk = missing.slice(i, i + SNAPSHOT_INIT_CHUNK_SIZE);
+    await store.ensureDeliveryRows(campaign._id, chunk);
+  }
+
+  const verified = await store.listDeliveries(campaign._id);
+  const coveredIds = new Set(verified.map((d) => d.subscriberId));
+  const stillMissing = snapshot.filter((entry) => !coveredIds.has(entry.subscriberId));
+  if (stillMissing.length > 0) {
+    return {
+      ok: false,
+      reason: `Snapshot coverage incomplete: ${stillMissing.length} of ${snapshot.length} approved recipient(s) missing ledger rows.`,
+      deliveries: verified,
+    };
+  }
+  return { ok: true, deliveries: verified };
 }
 
 export async function runCampaignDispatchWithStore(params: {
@@ -661,9 +975,37 @@ export async function runCampaignDispatchWithStore(params: {
     };
   }
 
-  // Idempotency check BEFORE lock or provider call
+  const requestFingerprint = computeSendRequestFingerprint(
+    params.mode === "individual"
+      ? {
+          mode: "individual",
+          subscriberId: params.subscriberId || "",
+          operationId: params.operationId,
+          approvedRevision: params.approvedRevision || 0,
+          approvalNonce: params.approvalNonce || "",
+          approvedEligibleCount: params.approvedEligibleCount || 0,
+        }
+      : {
+          mode: params.mode,
+          operationId: params.operationId,
+          approvalNonce: params.approvalNonce || "",
+          approvedRevision: params.approvedRevision || 0,
+          approvedEligibleCount: params.approvedEligibleCount || 0,
+          batchLimit: params.batchLimit,
+        },
+  );
+
+  // Idempotency check BEFORE lock or provider call (with fingerprint conflict detection!)
   const priorOp = await params.store.getExistingOperation(params.campaignId, params.operationId);
   if (priorOp) {
+    if (priorOp.requestFingerprint && priorOp.requestFingerprint !== requestFingerprint) {
+      return {
+        ok: false,
+        error: "operationId was already used with different request parameters.",
+        code: "OPERATION_CONFLICT",
+        status: 409,
+      };
+    }
     if (priorOp.status === "running" || priorOp.status === "reserved") {
       return {
         ok: false,
@@ -708,55 +1050,84 @@ export async function runCampaignDispatchWithStore(params: {
       return { ok: false, error: "Newsletter not found.", code: "NOT_FOUND", status: 404 };
     }
 
-    // Approval & revision verification
-    if (!campaign.approvedAt || !campaign.approvalNonce || campaign.approvedRevision !== campaign.revision) {
+    // Approval, revision, nonce, count, and immutable snapshot checks apply to ALL dispatch modes!
+    if (
+      !campaign.approvedAt ||
+      !campaign.approvalNonce ||
+      campaign.approvedRevision !== campaign.revision ||
+      !campaign.approvalSnapshotComplete ||
+      !Array.isArray(campaign.frozenRecipients) ||
+      campaign.frozenRecipients.length === 0 ||
+      campaign.frozenRecipients.length !== campaign.approvedEligibleCount
+    ) {
       return {
         ok: false,
-        error: "Campaign requires fresh approval of the current revision before sending.",
+        error: "Campaign requires a complete, current approved audience snapshot before sending.",
         code: "APPROVAL_REQUIRED",
         status: 409,
       };
     }
 
-    if (params.mode === "broadcast" || params.mode === "individual") {
-      if (
-        params.approvalNonce !== campaign.approvalNonce ||
-        params.approvedRevision !== campaign.revision
-      ) {
-        return {
-          ok: false,
-          error: "Stale or mismatched approval token. Reload audience review and confirm again.",
-          code: "STALE_APPROVAL",
-          status: 409,
-        };
-      }
-      if (
-        params.mode === "broadcast" &&
-        params.approvedEligibleCount !== campaign.approvedEligibleCount
-      ) {
-        return {
-          ok: false,
-          error: "Approved audience count changed. Reload audience review and confirm again.",
-          code: "STALE_APPROVAL_COUNT",
-          status: 409,
-        };
-      }
-    }
-
-    if (campaign.status === "completed" || campaign.status === "sent" || campaign.status === "archived") {
+    if (
+      params.approvalNonce !== campaign.approvalNonce ||
+      params.approvedRevision !== campaign.revision
+    ) {
       return {
         ok: false,
-        error: `Campaign is already '${campaign.status}' and cannot dispatch further batches.`,
-        code: "CAMPAIGN_DONE",
+        error: "Stale or mismatched approval token. Reload audience review and confirm again.",
+        code: "STALE_APPROVAL",
         status: 409,
       };
     }
 
-    // Reserve operation row FIRST (unique index prevents double-click race)
+    if (params.approvedEligibleCount !== campaign.approvedEligibleCount) {
+      return {
+        ok: false,
+        error: "Approved audience count mismatch. Reload audience review and confirm again.",
+        code: "STALE_APPROVAL_COUNT",
+        status: 409,
+      };
+    }
+
+    // Strict lifecycle state machine
+    if (params.mode === "broadcast") {
+      if (campaign.status !== "approved" || campaign.dispatchStartedAt) {
+        return {
+          ok: false,
+          error:
+            campaign.dispatchStartedAt || ["paused", "partially_sent"].includes(campaign.status)
+              ? "Campaign dispatch has already started. Use mode: 'resume' to continue safely."
+              : `Cannot start broadcast from '${campaign.status}' state.`,
+          code: "INVALID_STATE_FOR_BROADCAST",
+          status: 409,
+        };
+      }
+    } else if (params.mode === "resume") {
+      if (!["paused", "partially_sent"].includes(campaign.status)) {
+        return {
+          ok: false,
+          error: `Cannot resume from '${campaign.status}' state. Only paused or partially sent campaigns can be resumed.`,
+          code: "INVALID_STATE_FOR_RESUME",
+          status: 409,
+        };
+      }
+    } else if (params.mode === "individual") {
+      if (!["approved", "paused", "partially_sent"].includes(campaign.status)) {
+        return {
+          ok: false,
+          error: `Cannot send individual email from '${campaign.status}' state.`,
+          code: "INVALID_STATE_FOR_INDIVIDUAL",
+          status: 409,
+        };
+      }
+    }
+
+    // Reserve unique operation row FIRST (fingerprint-bound)
     const opRes = await params.store.createOperationReservation({
       campaignId: params.campaignId,
       operationId: params.operationId,
       mode: params.mode,
+      requestFingerprint,
       requestedBy: normalizeEmail(params.actorEmail),
       batchLimit: params.batchLimit || config.maxBatchSize,
       reservedCount: 0,
@@ -768,6 +1139,17 @@ export async function runCampaignDispatchWithStore(params: {
     });
 
     if (!opRes.created) {
+      if (
+        opRes.existing?.requestFingerprint &&
+        opRes.existing.requestFingerprint !== requestFingerprint
+      ) {
+        return {
+          ok: false,
+          error: "operationId was already used with different request parameters.",
+          code: "OPERATION_CONFLICT",
+          status: 409,
+        };
+      }
       return {
         ok: true,
         status: 200,
@@ -778,11 +1160,31 @@ export async function runCampaignDispatchWithStore(params: {
       };
     }
 
-    // Check quota BEFORE touching provider (FAIL CLOSED!)
+    // Always ensure FULL snapshot coverage in bounded chunks (repairs after individual send or interrupted init!)
+    const coverage = await ensureSnapshotCoverage({
+      store: params.store,
+      campaign,
+      maxBatchSize: config.maxBatchSize,
+    });
+    if (!coverage.ok) {
+      await params.store.updateCampaignIfOwner(params.campaignId, lockOwner, {
+        status: "paused",
+        pauseReason: coverage.reason,
+      });
+      const result = { paused: true, pauseReason: coverage.reason, sentThisRun: 0 };
+      await params.store.updateOperation(params.campaignId, params.operationId, {
+        status: "paused",
+        result,
+        reservedCount: 0,
+        expiresAt: null,
+      });
+      return { ok: false, error: coverage.reason, code: "SNAPSHOT_COVERAGE_GAP", status: 500, details: result };
+    }
+
     const quota = await params.store.getQuotaSummary(now);
     if (!quota.available) {
       const pauseReason = `Paused: ${quota.unavailableReason || "Email provider usage could not be verified."}`;
-      await params.store.updateCampaign(params.campaignId, {
+      await params.store.updateCampaignIfOwner(params.campaignId, lockOwner, {
         status: "paused",
         pauseReason,
       });
@@ -807,20 +1209,107 @@ export async function runCampaignDispatchWithStore(params: {
     const alreadySentSet = new Set(
       (campaign.sentRecipients || []).map((e) => normalizeEmail(e)),
     );
+    const snapshotMap = new Map(
+      campaign.frozenRecipients.map((r) => [r.subscriberId, normalizeEmail(r.emailNormalized)]),
+    );
 
-    // Individual mode enforces identical consent, suppression, approval & duplicate checks
+    // =========================================================================
+    // INDIVIDUAL MODE (must belong to immutable approved snapshot!)
+    // =========================================================================
     if (params.mode === "individual") {
-      if (!params.subscriberId) {
+      const subId = params.subscriberId || "";
+      const approvedEmail = snapshotMap.get(subId);
+      if (!subId || !approvedEmail) {
         await params.store.updateOperation(params.campaignId, params.operationId, {
           status: "failed",
+          result: { rejectedReason: "not_in_approved_snapshot" },
           reservedCount: 0,
           expiresAt: null,
         });
-        return { ok: false, error: "subscriberId is required.", code: "INVALID_REQUEST", status: 400 };
+        return {
+          ok: false,
+          error: "Recipient is not part of this campaign's approved audience snapshot.",
+          code: "RECIPIENT_NOT_IN_SNAPSHOT",
+          status: 400,
+        };
       }
 
-      if (quota.safeCapacity < 1) {
-        const pauseReason = `Paused: Safe remaining capacity is 0 (resets ${quota.resetTime}).`;
+      const row = coverage.deliveries.find((d) => d.subscriberId === subId);
+      if (!row) {
+        throw new Error("Approved recipient missing from delivery ledger.");
+      }
+      if (["accepted", "delivered", "submitted", "unknown", "bounced", "complained", "skipped"].includes(row.status)) {
+        await params.store.updateOperation(params.campaignId, params.operationId, {
+          status: "failed",
+          result: { rejectedReason: `already_${row.status}` },
+          reservedCount: 0,
+          expiresAt: null,
+        });
+        return {
+          ok: false,
+          error: `Recipient already has delivery status '${row.status}' in this campaign.`,
+          code: "DUPLICATE_RECIPIENT",
+          status: 409,
+        };
+      }
+
+      const [sub] = await params.store.getSubscribersByIds([subId]);
+      if (!sub || normalizeEmail(sub.email) !== approvedEmail) {
+        const reason = !sub ? "subscriber_deleted" : "email_changed";
+        await params.store.updateDeliveryIfOwner(row._id, null, {
+          status: "skipped",
+          skipReason: reason,
+          skippedAt: now,
+        });
+        await params.store.updateOperation(params.campaignId, params.operationId, {
+          status: "failed",
+          result: { rejectedReason: reason },
+          reservedCount: 0,
+          expiresAt: null,
+        });
+        return {
+          ok: false,
+          error: `Recipient is no longer eligible (${reason}).`,
+          code: "RECIPIENT_INELIGIBLE",
+          status: 400,
+          details: { reason },
+        };
+      }
+
+      const elig = evaluateSubscriberEligibility(sub, adminEmails, {
+        audienceMode: campaign.audienceMode,
+        targetTopics: campaign.targetTopics,
+        alreadySentEmails: alreadySentSet,
+      });
+      if (!elig.eligible) {
+        await params.store.updateDeliveryIfOwner(row._id, null, {
+          status: "skipped",
+          skipReason: elig.reason,
+          skippedAt: now,
+        });
+        await params.store.updateOperation(params.campaignId, params.operationId, {
+          status: "failed",
+          result: { rejectedReason: elig.reason },
+          reservedCount: 0,
+          expiresAt: null,
+        });
+        return {
+          ok: false,
+          error: `Recipient is not eligible (${elig.reason}).`,
+          code: "RECIPIENT_INELIGIBLE",
+          status: 400,
+          details: { reason: elig.reason },
+        };
+      }
+
+      const reservation = await params.store.reserveQuota({
+        count: 1,
+        quota,
+        enforceTransactionalReserve: true,
+        now,
+      });
+      if (!reservation.ok) {
+        const pauseReason = `Paused: ${reservation.reason} (resets ${quota.resetTime}).`;
         await params.store.updateOperation(params.campaignId, params.operationId, {
           status: "paused",
           result: { paused: true, pauseReason, quota },
@@ -830,61 +1319,14 @@ export async function runCampaignDispatchWithStore(params: {
         return { ok: false, error: pauseReason, code: "QUOTA_EXHAUSTED", status: 429, details: { quota } };
       }
 
-      const [sub] = await params.store.getSubscribersByIds([params.subscriberId]);
-      const eligibility = evaluateSubscriberEligibility(sub, adminEmails, {
-        audienceMode: campaign.audienceMode,
-        targetTopics: campaign.targetTopics,
-        alreadySentEmails: alreadySentSet,
+      // Freeze editing & re-approval immediately on first dispatch (including individual mode!)
+      const lockedCamp = await params.store.updateCampaignIfOwner(params.campaignId, lockOwner, {
+        dispatchStartedAt: campaign.dispatchStartedAt || now,
+        lastOperationId: params.operationId,
       });
-      if (!sub || !eligibility.eligible) {
-        const reason = !sub
-          ? "not_found"
-          : !eligibility.eligible
-            ? eligibility.reason
-            : "ineligible";
-        await params.store.updateOperation(params.campaignId, params.operationId, {
-          status: "failed",
-          result: { rejectedReason: reason },
-          reservedCount: 0,
-          expiresAt: null,
-        });
-        return {
-          ok: false,
-          error: `Recipient is not eligible (${reason}).`,
-          code: "RECIPIENT_INELIGIBLE",
-          status: 400,
-          details: { reason },
-        };
-      }
-
-      const existingDeliveries = await params.store.listDeliveries(params.campaignId);
-      const duplicate = existingDeliveries.find(
-        (d) =>
-          (d.subscriberId === sub._id || d.emailNormalized === eligibility.emailNormalized) &&
-          ["accepted", "delivered", "submitted", "unknown", "bounced", "complained"].includes(d.status),
-      );
-      if (duplicate) {
-        await params.store.updateOperation(params.campaignId, params.operationId, {
-          status: "failed",
-          result: { rejectedReason: "already_sent" },
-          reservedCount: 0,
-          expiresAt: null,
-        });
-        return {
-          ok: false,
-          error: "Recipient already has a delivery record for this campaign.",
-          code: "DUPLICATE_RECIPIENT",
-          status: 409,
-        };
-      }
-
-      await params.store.ensureDeliveryRows(params.campaignId, [
-        { subscriberId: sub._id, emailNormalized: eligibility.emailNormalized, batchIndex: 0 },
-      ]);
-      const refreshed = await params.store.listDeliveries(params.campaignId);
-      const row = refreshed.find((d) => d.subscriberId === sub._id);
-      if (!row) {
-        throw new Error("Failed to create delivery ledger record.");
+      if (!lockedCamp) {
+        await params.store.releaseQuota(reservation.dayKey, reservation.monthKey, 1);
+        return { ok: false, error: "Campaign lock was lost before dispatch.", code: "LOCK_LOST", status: 409 };
       }
 
       await params.store.updateOperation(params.campaignId, params.operationId, {
@@ -893,9 +1335,13 @@ export async function runCampaignDispatchWithStore(params: {
       });
 
       const attemptId = crypto.randomUUID();
-      const idempotencyKey = buildDeterministicIdempotencyKey(params.campaignId, `${row.subscriberId}:rev${campaign.revision}`);
-      await params.store.updateDelivery(
+      const idempotencyKey = buildDeterministicIdempotencyKey(
+        params.campaignId,
+        `${row.subscriberId}:rev${campaign.revision}`,
+      );
+      await params.store.updateDeliveryIfOwner(
         row._id,
+        null,
         {
           status: "submitted",
           operationId: params.operationId,
@@ -908,7 +1354,7 @@ export async function runCampaignDispatchWithStore(params: {
         true,
       );
 
-      const userNames = await params.store.getUserNamesByEmails([eligibility.emailNormalized]);
+      const userNames = await params.store.getUserNamesByEmails([approvedEmail]);
       const recipientToken = signRecipientToken(sub._id, Number(sub.tokenVersion || 1));
       const rendered = renderNewsletterEmail({
         subject: campaign.subject,
@@ -917,7 +1363,7 @@ export async function runCampaignDispatchWithStore(params: {
         plainText: campaign.plainText,
         bannerUrl: campaign.bannerUrl,
         bannerAlt: campaign.bannerAlt,
-        recipientName: userNames.get(eligibility.emailNormalized) || "",
+        recipientName: userNames.get(approvedEmail) || "",
         recipientToken,
         isTest: false,
       });
@@ -927,7 +1373,7 @@ export async function runCampaignDispatchWithStore(params: {
         sendRes = await params.transport.sendSingle(
           {
             from: params.fromAddress || SENDER_NEWSLETTER,
-            to: eligibility.emailNormalized,
+            to: approvedEmail,
             subject: rendered.subject,
             html: rendered.html,
             text: rendered.text,
@@ -937,13 +1383,14 @@ export async function runCampaignDispatchWithStore(params: {
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Network/timeout error";
-        await params.store.updateDelivery(row._id, {
+        // Retain quota reservation conservatively for uncertain outcome!
+        await params.store.updateDeliveryIfOwner(row._id, lockOwner, {
           status: "unknown",
           lastError: msg,
           claimOwner: "",
           claimExpiresAt: null,
         });
-        await params.store.updateCampaign(params.campaignId, {
+        await params.store.updateCampaignIfOwner(params.campaignId, lockOwner, {
           status: "paused",
           pauseReason: `Delivery outcome unknown after timeout/error (${msg}). Reconcile before retrying.`,
         });
@@ -951,7 +1398,7 @@ export async function runCampaignDispatchWithStore(params: {
         await params.store.updateOperation(params.campaignId, params.operationId, {
           status: "paused",
           result,
-          reservedCount: 0,
+          reservedCount: 1,
           expiresAt: null,
         });
         return { ok: false, error: msg, code: "OUTCOME_UNKNOWN", status: 502, details: result };
@@ -960,24 +1407,27 @@ export async function runCampaignDispatchWithStore(params: {
       if (sendRes.error || !sendRes.id) {
         const msg = sendRes.error || "Missing provider message ID.";
         const retryable = isRetryableProviderError(msg);
-        await params.store.updateDelivery(row._id, {
-          status: sendRes.id ? "accepted" : retryable ? "failed" : "unknown",
+        await params.store.updateDeliveryIfOwner(row._id, lockOwner, {
+          status: retryable ? "failed" : "unknown",
           lastError: msg,
           failedAt: retryable ? now : null,
           claimOwner: "",
           claimExpiresAt: null,
         });
+        if (retryable) {
+          await params.store.releaseQuota(reservation.dayKey, reservation.monthKey, 1);
+        }
         const result = { sentThisRun: 0, error: msg };
         await params.store.updateOperation(params.campaignId, params.operationId, {
-          status: "failed",
+          status: retryable ? "failed" : "paused",
           result,
-          reservedCount: 0,
+          reservedCount: retryable ? 0 : 1,
           expiresAt: null,
         });
         return { ok: false, error: msg, code: "PROVIDER_ERROR", status: 502, details: result };
       }
 
-      await params.store.updateDelivery(row._id, {
+      await params.store.updateDeliveryIfOwner(row._id, lockOwner, {
         status: "accepted",
         providerMessageId: sendRes.id,
         acceptedAt: now,
@@ -985,16 +1435,43 @@ export async function runCampaignDispatchWithStore(params: {
         claimOwner: "",
         claimExpiresAt: null,
       });
-      await params.store.updateCampaign(
+
+      if (params.store.reconcileUnmatchedWebhooks) {
+        await params.store.reconcileUnmatchedWebhooks(sendRes.id, row._id, approvedEmail, now);
+      }
+
+      const finalDeliveries = await params.store.listDeliveries(params.campaignId);
+      const summary = computeDeliverySummaryFromStatuses(finalDeliveries);
+      const nextStatus =
+        finalDeliveries.length >= campaign.approvedEligibleCount &&
+        summary.remaining === 0 &&
+        summary.unknown === 0 &&
+        summary.failed === 0
+          ? "completed"
+          : "partially_sent";
+
+      await params.store.updateCampaignIfOwner(
         params.campaignId,
-        { sentAt: now, lastOperationId: params.operationId },
-        [eligibility.emailNormalized],
+        lockOwner,
+        {
+          status: nextStatus,
+          dispatchStartedAt: campaign.dispatchStartedAt || now,
+          sentAt: now,
+          lastOperationId: params.operationId,
+          deliverySummary: summary,
+          recipientCount: summary.accepted + summary.delivered + summary.bounced + summary.complained,
+        },
+        [approvedEmail],
       );
+
       const result = {
         mode: "individual",
         sentThisRun: 1,
         providerMessageId: sendRes.id,
         recipientId: sub._id,
+        status: nextStatus,
+        remainingCount: summary.remaining,
+        summary,
       };
       await params.store.updateOperation(params.campaignId, params.operationId, {
         status: "completed",
@@ -1002,35 +1479,14 @@ export async function runCampaignDispatchWithStore(params: {
         reservedCount: 0,
         expiresAt: null,
       });
+      await params.store.releaseQuota(reservation.dayKey, reservation.monthKey, 1);
       return { ok: true, status: 200, data: result };
     }
 
-    // BROADCAST / RESUME: Initialize frozen delivery rows ONCE from frozenRecipientIds
-    let deliveries = await params.store.listDeliveries(params.campaignId);
-    if (deliveries.length === 0) {
-      const frozenSubs = await params.store.getSubscribersByIds(campaign.frozenRecipientIds);
-      const seenEmails = new Set<string>();
-      const rowsToSeed: Array<{ subscriberId: string; emailNormalized: string; batchIndex: number }> = [];
-      // Deterministic ordering by subscriberId
-      const sortedSubs = [...frozenSubs].sort((a, b) => a._id.localeCompare(b._id));
-      for (let i = 0; i < sortedSubs.length; i++) {
-        const sub = sortedSubs[i];
-        const emailNorm = normalizeEmail(sub.email);
-        if (!emailNorm || seenEmails.has(emailNorm)) continue;
-        seenEmails.add(emailNorm);
-        rowsToSeed.push({
-          subscriberId: sub._id,
-          emailNormalized: emailNorm,
-          batchIndex: Math.floor(rowsToSeed.length / config.maxBatchSize),
-        });
-      }
-      if (rowsToSeed.length > 0) {
-        await params.store.ensureDeliveryRows(params.campaignId, rowsToSeed);
-      }
-      deliveries = await params.store.listDeliveries(params.campaignId);
-    }
-
-    // Never blind-retry rows in `unknown` or `submitted` state!
+    // =========================================================================
+    // BROADCAST / RESUME
+    // =========================================================================
+    const deliveries = coverage.deliveries;
     const hasAmbiguousInFlight = deliveries.some(
       (d) => d.status === "unknown" || d.status === "submitted",
     );
@@ -1044,7 +1500,7 @@ export async function runCampaignDispatchWithStore(params: {
       const pauseReason = hasAmbiguousInFlight
         ? "Some deliveries have an unknown provider status and require reconciliation before completing."
         : "";
-      await params.store.updateCampaign(params.campaignId, {
+      await params.store.updateCampaignIfOwner(params.campaignId, lockOwner, {
         status: nextStatus,
         pauseReason,
         deliverySummary: summary,
@@ -1068,7 +1524,6 @@ export async function runCampaignDispatchWithStore(params: {
       return { ok: true, status: 200, data: result };
     }
 
-    // Safe batch capacity derived on server (never allows "all" to exceed capacity!)
     const requestedCap = Math.min(
       params.batchLimit || config.maxBatchSize,
       config.maxBatchSize,
@@ -1078,7 +1533,7 @@ export async function runCampaignDispatchWithStore(params: {
     if (allowedToSend <= 0) {
       const summary = computeDeliverySummaryFromStatuses(deliveries);
       const pauseReason = `Paused: Safe capacity exhausted (daily remaining: ${quota.remainingDaily}, transactional reserve: ${quota.transactionalReserve}, resets ${quota.resetTime}).`;
-      await params.store.updateCampaign(params.campaignId, {
+      await params.store.updateCampaignIfOwner(params.campaignId, lockOwner, {
         status: "paused",
         pauseReason,
         deliverySummary: summary,
@@ -1102,7 +1557,7 @@ export async function runCampaignDispatchWithStore(params: {
       return { ok: true, status: 200, data: result };
     }
 
-    // Re-check live eligibility immediately before dispatch (skip newly opted-out / suppressed / changed / admin / already sent)
+    // Re-check live eligibility against snapshot email immediately before dispatch
     const allSubIds = pendingRows.map((d) => d.subscriberId);
     const liveSubs = await params.store.getSubscribersByIds(allSubIds);
     const liveSubMap = new Map(liveSubs.map((s) => [s._id, s]));
@@ -1117,8 +1572,10 @@ export async function runCampaignDispatchWithStore(params: {
     for (const row of pendingRows) {
       if (eligibleTargets.length >= allowedToSend) break;
       const liveSub = liveSubMap.get(row.subscriberId);
+      const expectedEmail = snapshotMap.get(row.subscriberId) || row.emailNormalized;
+
       if (!liveSub) {
-        await params.store.updateDelivery(row._id, {
+        await params.store.updateDeliveryIfOwner(row._id, null, {
           status: "skipped",
           skipReason: "subscriber_deleted",
           skippedAt: now,
@@ -1130,8 +1587,8 @@ export async function runCampaignDispatchWithStore(params: {
       }
 
       const liveEmail = normalizeEmail(liveSub.email);
-      if (liveEmail !== row.emailNormalized) {
-        await params.store.updateDelivery(row._id, {
+      if (liveEmail !== expectedEmail) {
+        await params.store.updateDeliveryIfOwner(row._id, null, {
           status: "skipped",
           skipReason: "email_changed",
           skippedAt: now,
@@ -1149,7 +1606,7 @@ export async function runCampaignDispatchWithStore(params: {
       });
 
       if (!elig.eligible) {
-        await params.store.updateDelivery(row._id, {
+        await params.store.updateDeliveryIfOwner(row._id, null, {
           status: "skipped",
           skipReason: elig.reason,
           skippedAt: now,
@@ -1163,7 +1620,7 @@ export async function runCampaignDispatchWithStore(params: {
       eligibleTargets.push({
         delivery: row,
         subscriber: liveSub,
-        emailNormalized: elig.emailNormalized,
+        emailNormalized: expectedEmail,
       });
     }
 
@@ -1171,8 +1628,10 @@ export async function runCampaignDispatchWithStore(params: {
       const updatedDeliveries = await params.store.listDeliveries(params.campaignId);
       const summary = computeDeliverySummaryFromStatuses(updatedDeliveries);
       const nextStatus =
-        summary.remaining === 0 && summary.unknown === 0 ? "completed" : "paused";
-      await params.store.updateCampaign(params.campaignId, {
+        summary.remaining === 0 && summary.unknown === 0 && summary.failed === 0
+          ? "completed"
+          : "paused";
+      await params.store.updateCampaignIfOwner(params.campaignId, lockOwner, {
         status: nextStatus,
         pauseReason: nextStatus === "paused" ? "Remaining items require review." : "",
         deliverySummary: summary,
@@ -1195,16 +1654,54 @@ export async function runCampaignDispatchWithStore(params: {
       return { ok: true, status: 200, data: result };
     }
 
-    // Reserve exact count atomically before calling provider
+    // ATOMIC SHARED QUOTA RESERVATION across ALL campaigns & tests!
+    const reservation = await params.store.reserveQuota({
+      count: eligibleTargets.length,
+      quota,
+      enforceTransactionalReserve: true,
+      now,
+    });
+    if (!reservation.ok) {
+      const summary = computeDeliverySummaryFromStatuses(await params.store.listDeliveries(params.campaignId));
+      const pauseReason = `Paused: ${reservation.reason} (resets ${quota.resetTime}).`;
+      await params.store.updateCampaignIfOwner(params.campaignId, lockOwner, {
+        status: "paused",
+        pauseReason,
+        deliverySummary: summary,
+      });
+      const result = {
+        paused: true,
+        pauseReason,
+        sentThisRun: 0,
+        skippedThisRun,
+        unknownThisRun: 0,
+        remainingCount: summary.remaining,
+        summary,
+        quota,
+      };
+      await params.store.updateOperation(params.campaignId, params.operationId, {
+        status: "paused",
+        result,
+        reservedCount: 0,
+        expiresAt: null,
+      });
+      return { ok: true, status: 200, data: result };
+    }
+
     await params.store.updateOperation(params.campaignId, params.operationId, {
       status: "running",
       reservedCount: eligibleTargets.length,
     });
-    await params.store.updateCampaign(params.campaignId, {
+    const stillOwner = await params.store.updateCampaignIfOwner(params.campaignId, lockOwner, {
       status: "sending",
+      dispatchStartedAt: campaign.dispatchStartedAt || now,
       pauseReason: "",
       lastOperationId: params.operationId,
     });
+    if (!stillOwner) {
+      await params.store.releaseQuota(reservation.dayKey, reservation.monthKey, reservation.count);
+      return { ok: false, error: "Campaign lock was lost before dispatch.", code: "LOCK_LOST", status: 409 };
+    }
 
     const attemptId = crypto.randomUUID();
     const idempotencyKey = buildDeterministicIdempotencyKey(
@@ -1216,8 +1713,9 @@ export async function runCampaignDispatchWithStore(params: {
 
     // Pre-persist EVERY target as `submitted` BEFORE provider call (crash-safe!)
     for (const t of eligibleTargets) {
-      await params.store.updateDelivery(
+      await params.store.updateDeliveryIfOwner(
         t.delivery._id,
+        null,
         {
           status: "submitted",
           operationId: params.operationId,
@@ -1274,7 +1772,7 @@ export async function runCampaignDispatchWithStore(params: {
         const target = eligibleTargets[i];
         const outcome = batchRes.results[i];
         if (outcome?.id) {
-          await params.store.updateDelivery(target.delivery._id, {
+          const updated = await params.store.updateDeliveryIfOwner(target.delivery._id, lockOwner, {
             status: "accepted",
             providerMessageId: outcome.id,
             acceptedAt: now,
@@ -1282,12 +1780,22 @@ export async function runCampaignDispatchWithStore(params: {
             claimOwner: "",
             claimExpiresAt: null,
           });
-          acceptedEmails.push(target.emailNormalized);
-          sentThisRun += 1;
+          if (updated) {
+            acceptedEmails.push(target.emailNormalized);
+            sentThisRun += 1;
+            if (params.store.reconcileUnmatchedWebhooks) {
+              await params.store.reconcileUnmatchedWebhooks(
+                outcome.id,
+                target.delivery._id,
+                target.emailNormalized,
+                now,
+              );
+            }
+          }
         } else {
           const errMsg = outcome?.error || batchRes.partialError || "Missing provider message ID.";
           const retryable = Boolean(outcome?.error) && isRetryableProviderError(errMsg);
-          await params.store.updateDelivery(target.delivery._id, {
+          await params.store.updateDeliveryIfOwner(target.delivery._id, lockOwner, {
             status: retryable ? "failed" : "unknown",
             lastError: errMsg,
             failedAt: retryable ? now : null,
@@ -1306,9 +1814,8 @@ export async function runCampaignDispatchWithStore(params: {
       }
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : "Provider timeout or network failure.";
-      // Crash/timeout after submission MUST leave affected records `unknown` (never blind retry!)
       for (const target of eligibleTargets) {
-        await params.store.updateDelivery(target.delivery._id, {
+        await params.store.updateDeliveryIfOwner(target.delivery._id, lockOwner, {
           status: "unknown",
           lastError: errMsg,
           claimOwner: "",
@@ -1319,21 +1826,33 @@ export async function runCampaignDispatchWithStore(params: {
       pauseReason = `Paused: Provider call timed out or failed (${errMsg}). Affected records are marked 'unknown' to prevent duplicates.`;
     }
 
+    // Release ONLY confirmed accepted/retryable-failed slots; retain uncertain `unknown` slots conservatively!
+    const releasableCount = sentThisRun + failedThisRun;
+    if (releasableCount > 0) {
+      await params.store.releaseQuota(reservation.dayKey, reservation.monthKey, releasableCount);
+    }
+
     const finalDeliveries = await params.store.listDeliveries(params.campaignId);
     const summary = computeDeliverySummaryFromStatuses(finalDeliveries);
 
     let nextStatus = "partially_sent";
     if (unknownThisRun > 0 || failedThisRun > 0) {
       nextStatus = "paused";
-    } else if (summary.remaining === 0 && summary.unknown === 0 && summary.failed === 0) {
+    } else if (
+      finalDeliveries.length >= campaign.approvedEligibleCount &&
+      summary.remaining === 0 &&
+      summary.unknown === 0 &&
+      summary.failed === 0
+    ) {
       nextStatus = "completed";
     } else if (summary.remaining > 0 && quota.safeCapacity - sentThisRun <= 0) {
       nextStatus = "paused";
       pauseReason = `Paused after sending ${sentThisRun}. Safe capacity reached; resume after ${quota.resetTime}.`;
     }
 
-    await params.store.updateCampaign(
+    await params.store.updateCampaignIfOwner(
       params.campaignId,
+      lockOwner,
       {
         status: nextStatus,
         pauseReason,
@@ -1361,7 +1880,7 @@ export async function runCampaignDispatchWithStore(params: {
     await params.store.updateOperation(params.campaignId, params.operationId, {
       status: nextStatus === "paused" ? "paused" : "completed",
       result,
-      reservedCount: 0,
+      reservedCount: unknownThisRun,
       expiresAt: null,
     });
 
@@ -1380,6 +1899,14 @@ export function createMongooseDispatchStore(quotaFetcher?: QuotaFetcher): Dispat
       const doc = await Newsletter.findById(id).lean();
       if (!doc) return null;
       const d = doc as Record<string, unknown>;
+      const frozenRecipients = Array.isArray(d.frozenRecipients)
+        ? (d.frozenRecipients as Array<{ subscriberId?: unknown; emailNormalized?: string }>)
+            .map((r) => ({
+              subscriberId: String(r.subscriberId || ""),
+              emailNormalized: normalizeEmail(r.emailNormalized),
+            }))
+            .filter((r) => r.subscriberId && r.emailNormalized)
+        : [];
       return {
         _id: String(d._id),
         subject: String(d.subject || ""),
@@ -1395,6 +1922,9 @@ export function createMongooseDispatchStore(quotaFetcher?: QuotaFetcher): Dispat
         frozenRecipientIds: Array.isArray(d.frozenRecipientIds)
           ? (d.frozenRecipientIds as Array<{ toString(): string }>).map((x) => x.toString())
           : [],
+        frozenRecipients,
+        approvalSnapshotComplete: Boolean(d.approvalSnapshotComplete),
+        dispatchStartedAt: (d.dispatchStartedAt as Date | null) || null,
         approvedAt: (d.approvedAt as Date | null) || null,
         approvedBy: String(d.approvedBy || ""),
         approvedRevision: d.approvedRevision != null ? Number(d.approvedRevision) : null,
@@ -1462,6 +1992,7 @@ export function createMongooseDispatchStore(quotaFetcher?: QuotaFetcher): Dispat
         campaignId: String(x.campaignId),
         operationId: String(x.operationId),
         mode: x.mode as OperationRecord["mode"],
+        requestFingerprint: String(x.requestFingerprint || ""),
         requestedBy: String(x.requestedBy || ""),
         batchLimit: Number(x.batchLimit || 0),
         reservedCount: Number(x.reservedCount || 0),
@@ -1523,12 +2054,16 @@ export function createMongooseDispatchStore(quotaFetcher?: QuotaFetcher): Dispat
         .catch(() => {});
     },
 
-    async updateCampaign(campaignId, patch, addSentEmails) {
+    async updateCampaignIfOwner(campaignId, owner, patch, addSentEmails) {
       const update: Record<string, unknown> = { $set: patch };
       if (addSentEmails && addSentEmails.length > 0) {
         update.$addToSet = { sentRecipients: { $each: addSentEmails } };
       }
-      await Newsletter.findByIdAndUpdate(campaignId, update);
+      const res = await Newsletter.collection.updateOne(
+        { _id: new mongoose.Types.ObjectId(campaignId), sendingLockOwner: owner },
+        update,
+      );
+      return res.matchedCount > 0;
     },
 
     async ensureDeliveryRows(campaignId, rows) {
@@ -1554,7 +2089,6 @@ export function createMongooseDispatchStore(quotaFetcher?: QuotaFetcher): Dispat
       }));
       if (ops.length > 0) {
         await NewsletterDelivery.bulkWrite(ops, { ordered: false }).catch((err) => {
-          // Ignore duplicate key races on concurrent initialization
           if ((err as { code?: number })?.code !== 11000) throw err;
         });
       }
@@ -1593,22 +2127,48 @@ export function createMongooseDispatchStore(quotaFetcher?: QuotaFetcher): Dispat
       });
     },
 
-    async updateDelivery(id, patch, incAttempt) {
+    async updateDeliveryIfOwner(id, owner, patch, incAttempt) {
+      const filter: Record<string, unknown> = { _id: new mongoose.Types.ObjectId(id) };
+      if (owner !== null) {
+        filter.claimOwner = owner;
+      }
       const update: Record<string, unknown> = { $set: patch };
       if (incAttempt) update.$inc = { attemptCount: 1 };
-      await NewsletterDelivery.findByIdAndUpdate(id, update);
+      const res = await NewsletterDelivery.collection.updateOne(filter, update);
+      return res.matchedCount > 0;
     },
 
     async getQuotaSummary(now) {
       return getNewsletterQuotaSummary({ quotaFetcher, now });
+    },
+
+    async reserveQuota({ count, quota, enforceTransactionalReserve, now }) {
+      return reserveSharedQuotaAtomically({
+        count,
+        dailyLimit: quota.dailyLimit,
+        monthlyLimit: quota.monthlyLimit,
+        transactionalReserve: quota.transactionalReserve,
+        sentToday: quota.sentToday,
+        receivedToday: quota.receivedToday,
+        sentThisMonth: quota.sentThisMonth,
+        enforceTransactionalReserve,
+        now,
+      });
+    },
+
+    async releaseQuota(dayKey, monthKey, count) {
+      await releaseSharedQuota(dayKey, monthKey, count);
+    },
+
+    async reconcileUnmatchedWebhooks(providerMessageId, deliveryId, emailNormalized, now) {
+      await reconcileUnmatchedWebhooksForMessage(providerMessageId, deliveryId, emailNormalized, now);
     },
   };
 }
 
 /**
  * Verified internal test email dispatch.
- * Counts against quota, NEVER modifies NewsletterDelivery, sentRecipients, or campaign status.
- * Unsubscribe links inside test emails are safe non-mutating links.
+ * Shares atomic quota reservation with real campaigns so tests + broadcasts never overbook.
  */
 export async function sendNewsletterTest(params: {
   campaignId: string;
@@ -1636,7 +2196,6 @@ export async function sendNewsletterTest(params: {
     return { ok: false, error: "Newsletter not found.", code: "NOT_FOUND", status: 404 };
   }
 
-  // Only verified internal ADMIN / SUPER_ADMIN accounts may receive test sends
   const internalUsers = await User.find(
     { roles: { $in: ["ADMIN", "SUPER_ADMIN", "admin", "super_admin"] } },
     "name email",
@@ -1672,13 +2231,27 @@ export async function sendNewsletterTest(params: {
     };
   }
 
-  // Idempotency for double clicks
+  const requestFingerprint = computeSendRequestFingerprint({
+    mode: "test",
+    operationId: params.operationId,
+    recipientEmails: targets,
+    toAllAdmins: params.toAllAdmins,
+  });
+
   const existingOp = await NewsletterOperation.findOne({
     campaignId: new mongoose.Types.ObjectId(params.campaignId),
     operationId: params.operationId,
   }).lean();
   if (existingOp) {
-    const x = existingOp as { result?: Record<string, unknown> };
+    const x = existingOp as { requestFingerprint?: string; result?: Record<string, unknown> };
+    if (x.requestFingerprint && x.requestFingerprint !== requestFingerprint) {
+      return {
+        ok: false,
+        error: "operationId was already used with different request parameters.",
+        code: "OPERATION_CONFLICT",
+        status: 409,
+      };
+    }
     return {
       ok: true,
       status: 200,
@@ -1686,7 +2259,6 @@ export async function sendNewsletterTest(params: {
     };
   }
 
-  // Quota check (tests count against daily/monthly quota, though not transactional reserve if remainingDaily > 0)
   const quota = await getNewsletterQuotaSummary({
     quotaFetcher: params.quotaFetcher,
     now,
@@ -1699,7 +2271,20 @@ export async function sendNewsletterTest(params: {
       status: 503,
     };
   }
-  if (quota.remainingDaily < targets.length || quota.remainingMonthly < targets.length) {
+
+  // Atomic shared quota reservation across campaigns AND tests!
+  const reservation = await reserveSharedQuotaAtomically({
+    count: targets.length,
+    dailyLimit: quota.dailyLimit,
+    monthlyLimit: quota.monthlyLimit,
+    transactionalReserve: quota.transactionalReserve,
+    sentToday: quota.sentToday,
+    receivedToday: quota.receivedToday,
+    sentThisMonth: quota.sentThisMonth,
+    enforceTransactionalReserve: false,
+    now,
+  });
+  if (!reservation.ok) {
     return {
       ok: false,
       error: `Insufficient email quota for ${targets.length} test message(s). Resets ${quota.resetTime}.`,
@@ -1712,6 +2297,7 @@ export async function sendNewsletterTest(params: {
     campaignId: new mongoose.Types.ObjectId(params.campaignId),
     operationId: params.operationId,
     mode: "test",
+    requestFingerprint,
     requestedBy: normalizeEmail(params.actorEmail),
     batchLimit: targets.length,
     reservedCount: targets.length,
@@ -1743,13 +2329,18 @@ export async function sendNewsletterTest(params: {
   });
 
   try {
-    const idempotencyKey = buildDeterministicIdempotencyKey(params.campaignId, `test:${params.operationId}`);
+    const idempotencyKey = buildDeterministicIdempotencyKey(
+      params.campaignId,
+      `test:${params.operationId}`,
+    );
     const sendRes =
       messages.length === 1
         ? { results: [await transport.sendSingle(messages[0], { idempotencyKey })] }
         : await transport.sendBatch(messages, { idempotencyKey });
 
     const accepted = sendRes.results.filter((r) => Boolean(r.id)).length;
+    await releaseSharedQuota(reservation.dayKey, reservation.monthKey, reservation.count);
+
     const result = {
       isTest: true,
       acceptedCount: accepted,
@@ -1762,8 +2353,18 @@ export async function sendNewsletterTest(params: {
     };
 
     await NewsletterOperation.updateOne(
-      { campaignId: new mongoose.Types.ObjectId(params.campaignId), operationId: params.operationId },
-      { $set: { status: accepted > 0 ? "completed" : "failed", result, reservedCount: 0, expiresAt: null } },
+      {
+        campaignId: new mongoose.Types.ObjectId(params.campaignId),
+        operationId: params.operationId,
+      },
+      {
+        $set: {
+          status: accepted > 0 ? "completed" : "failed",
+          result,
+          reservedCount: 0,
+          expiresAt: null,
+        },
+      },
     );
 
     if (accepted === 0) {
@@ -1778,8 +2379,12 @@ export async function sendNewsletterTest(params: {
     return { ok: true, status: 200, data: result };
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Test send failed.";
+    await releaseSharedQuota(reservation.dayKey, reservation.monthKey, reservation.count);
     await NewsletterOperation.updateOne(
-      { campaignId: new mongoose.Types.ObjectId(params.campaignId), operationId: params.operationId },
+      {
+        campaignId: new mongoose.Types.ObjectId(params.campaignId),
+        operationId: params.operationId,
+      },
       { $set: { status: "failed", result: { error: msg }, reservedCount: 0, expiresAt: null } },
     );
     return { ok: false, error: msg, code: "PROVIDER_ERROR", status: 502 };
