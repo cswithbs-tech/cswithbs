@@ -54,7 +54,7 @@ import {
   RAZORPAY_ENABLED,
 } from "../lib/feature-flags";
 import { isSuperAdmin } from "../lib/authz";
-import { analyzeAndMigrate } from "../scripts/migrate-email-hub.mjs";
+import { analyzeAndMigrate } from "../lib/newsletter-migration";
 
 let passed = 0;
 async function test(name: string, fn: () => void | Promise<void>) {

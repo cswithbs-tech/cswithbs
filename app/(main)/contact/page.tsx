@@ -44,10 +44,10 @@ export default function ContactPage() {
                   </p>
                   {/* UPDATE HERE: Change your personal/academic email below */}
                   <a
-                    href="mailto:buddhadev.sasmal.2529@gmail.com"
+                    href="mailto:buddhadev@cswithbs.com"
                     className="text-white light:text-foreground hover:text-accent font-medium transition-colors"
                   >
-                    buddhadev.sasmal.2529@gmail.com
+                    buddhadev@cswithbs.com
                   </a>
                 </div>
               </div>
