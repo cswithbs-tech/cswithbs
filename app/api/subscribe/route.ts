@@ -127,8 +127,8 @@ export async function POST(req: Request) {
 }
 
 async function maybeSendConfirmationEmail(toEmail: string, rawToken: string): Promise<void> {
-  // Confirmation emails are strictly gated off during dev, preview, and tests
-  if (isPreviewDeployment() || process.env.NEWSLETTER_CONFIRM_EMAIL_ENABLED !== "true") {
+  // Enabled by default in production; set NEWSLETTER_CONFIRM_EMAIL_ENABLED=false to disable.
+  if (isPreviewDeployment() || process.env.NEWSLETTER_CONFIRM_EMAIL_ENABLED === "false") {
     return;
   }
   if (!resend) return;

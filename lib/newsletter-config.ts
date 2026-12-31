@@ -55,13 +55,12 @@ export function isPreviewDeployment(): boolean {
 
 /**
  * Newsletter-only kill switch.
- * Defaults to `false` so live bulk sends stay disabled until the owner
- * explicitly enables `NEWSLETTER_SENDING_ENABLED=true` after rollout checks.
- * Preview deployments can NEVER send to live subscriber lists.
+ * Enabled by default in production; set `NEWSLETTER_SENDING_ENABLED=false` to pause instantly.
+ * Preview deployments remain blocked from sending to live subscriber lists.
  */
 export function isNewsletterSendingEnabled(): boolean {
   if (isPreviewDeployment()) return false;
-  return process.env.NEWSLETTER_SENDING_ENABLED === "true";
+  return process.env.NEWSLETTER_SENDING_ENABLED !== "false";
 }
 
 export interface NewsletterQuotaConfig {
