@@ -92,7 +92,7 @@ export function WelcomeModal() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={handleClose}
-            className="absolute inset-0 bg-black/70 backdrop-blur-md"
+            className="absolute inset-0 bg-black/70 light:bg-[#FAF7F2]/70 backdrop-blur-md"
           />
 
           <motion.div
@@ -100,7 +100,7 @@ export function WelcomeModal() {
             initial="hidden"
             animate="visible"
             exit="exit"
-            className={`relative w-full ${isImageOnly ? 'max-w-3xl' : 'max-w-[950px]'} bg-gradient-to-br from-[#17132a] via-[#100e1c] to-[#0e0c16] light:from-[#FFFDF9] light:via-[#FAF7F2] light:to-[#F3EDE3] border border-white/[0.08] light:border-border rounded-[2rem] overflow-hidden shadow-[0_30px_80px_rgba(0,0,0,0.7)] light:shadow-[0_30px_80px_rgba(24,22,19,0.22)] flex flex-col ${!isImageOnly && 'md:flex-row'} max-h-[90vh]`}
+            className={`relative w-full ${isImageOnly ? 'max-w-3xl' : 'max-w-[950px]'} bg-gradient-to-br from-[#17132a] via-[#100e1c] to-[#0e0c16] light:from-[#FFFDF9] light:via-[#FAF7F2] light:to-[#F3EDE3] border border-white/[0.08] light:border-border rounded-2xl sm:rounded-[2rem] overflow-hidden shadow-[0_30px_80px_rgba(0,0,0,0.7)] light:shadow-[0_24px_70px_rgba(24,22,19,0.18)] flex flex-col ${!isImageOnly && 'md:flex-row'} max-h-[90vh]`}
           >
             {/* Ambient Background Glow — layered for depth */}
             <div className="absolute -inset-24 bg-accent/10 opacity-100 blur-3xl transition-opacity duration-700 pointer-events-none" />
@@ -110,26 +110,41 @@ export function WelcomeModal() {
             {/* Close Button */}
             <button
               onClick={handleClose}
-              className="absolute top-4 right-4 z-[50] p-2 bg-black/50 light:bg-white/80 hover:bg-black/80 light:hover:bg-white backdrop-blur-md rounded-full text-zinc-400 light:text-muted hover:text-white light:hover:text-foreground transition-all border border-white/10 light:border-border"
+              aria-label="Close announcement"
+              className="absolute top-2.5 right-2.5 sm:top-4 sm:right-4 z-[50] p-1.5 sm:p-2 bg-black/50 light:bg-white/85 hover:bg-black/80 light:hover:bg-white backdrop-blur-md rounded-full text-zinc-400 light:text-muted hover:text-white light:hover:text-foreground transition-all border border-white/10 light:border-border shadow-sm"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4 sm:w-5 sm:h-5" />
             </button>
 
             {/* Image Section */}
             <div className={`relative shrink-0 overflow-hidden bg-black light:bg-surface-elevated ${
               isImageOnly 
-                ? 'w-full aspect-[4/3] sm:aspect-[16/9]' 
+                ? 'w-full flex items-center justify-center' 
                 : 'w-full aspect-[4/3] md:aspect-auto md:w-[45%]'
             }`}>
-               <div className="absolute inset-0 w-full h-full">
-                 {isImageOnly && poster.link ? (
-                    <Link href={poster.link} onClick={handleActionClick} className="w-full h-full block relative">
-                      <Image src={poster.imageUrl} alt="Poster Flyer" fill priority className="object-contain" />
-                    </Link>
+               {isImageOnly ? (
+                 poster.link ? (
+                   <Link href={poster.link} onClick={handleActionClick} className="w-full block">
+                     {/* eslint-disable-next-line @next/next/no-img-element */}
+                     <img
+                       src={poster.imageUrl}
+                       alt="Poster Flyer"
+                       className="block w-full h-auto max-h-[85vh] object-contain"
+                     />
+                   </Link>
                  ) : (
-                    <Image src={poster.imageUrl} alt={poster.title} fill priority className="object-cover" />
-                 )}
-               </div>
+                   /* eslint-disable-next-line @next/next/no-img-element */
+                   <img
+                     src={poster.imageUrl}
+                     alt="Poster Flyer"
+                     className="block w-full h-auto max-h-[85vh] object-contain"
+                   />
+                 )
+               ) : (
+                 <div className="absolute inset-0 w-full h-full">
+                   <Image src={poster.imageUrl} alt={poster.title} fill priority className="object-cover" />
+                 </div>
+               )}
                {/* Mobile Gradient Overlay */}
                {!isImageOnly && (
                    <div className="md:hidden absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#100e1c] via-[#100e1c]/80 light:from-[#FAF7F2] light:via-[#FAF7F2]/80 to-transparent pointer-events-none z-10" />
