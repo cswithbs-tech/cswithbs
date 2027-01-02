@@ -9,8 +9,10 @@ import {
 } from "lucide-react";
 import dbConnect from "@/lib/db";
 import { buildPublishedSubjectFilter } from "@/lib/publication";
+import { buildCourseOutline, resolveLessonNavigation, type OutlineChapterInput, type OutlineNoteInput } from "@/lib/course-outline";
+import { buildLessonGuestTeaser, resolveLessonCanonicalUrl, type LessonJsonNode } from "@/lib/lesson-preview";
 import Subject from "@/models/Subject";
-import "@/models/Chapter";
+import Chapter from "@/models/Chapter";
 import Note from "@/models/Note";
 import { notFound } from "next/navigation";
 import { Container } from "@/app/components/ui/Container";
@@ -28,14 +30,6 @@ interface LeanSubjectRef {
 interface LeanNoteRef {
   slug: string;
   subject?: { toString(): string };
-}
-
-interface LeanNavNote {
-  _id: { toString(): string };
-  title: string;
-  slug: string;
-  order?: number;
-  chapter?: { order?: number } | null;
 }
 
 interface LeanResourceItem {
@@ -105,28 +99,50 @@ export async function generateMetadata({
       { status: "scheduled", scheduledPublishDate: { $lte: now } },
     ],
   })
-    .select("title excerpt")
+    .select("title excerpt seoTitle seoDescription canonicalUrl ogImage noindex image")
     .lean();
 
   if (!currentNote) return { title: "Lesson Not Found" };
 
-  const title = `${currentNote.title} | ${subject.name}`;
+  const noteMeta = currentNote as {
+    title?: string;
+    excerpt?: string;
+    seoTitle?: string;
+    seoDescription?: string;
+    canonicalUrl?: string;
+    ogImage?: string;
+    noindex?: boolean;
+    image?: string;
+  };
+  const title = noteMeta.seoTitle?.trim() || `${noteMeta.title} | ${subject.name}`;
   const description =
-    currentNote.excerpt ||
-    `Study ${currentNote.title} in the ${subject.name} course on CSWITHBS.`;
+    noteMeta.seoDescription?.trim() ||
+    noteMeta.excerpt ||
+    `Study ${noteMeta.title} in the ${subject.name} course on CSWITHBS.`;
+  const canonical = resolveLessonCanonicalUrl({
+    canonicalUrl: noteMeta.canonicalUrl,
+    courseSlug,
+    lessonSlug,
+  });
+  const ogImg = noteMeta.ogImage?.trim() || noteMeta.image?.trim() || undefined;
 
   return {
     title,
     description,
+    alternates: { canonical },
+    ...(noteMeta.noindex ? { robots: { index: false, follow: true } } : {}),
     openGraph: {
       title,
       description,
       type: "article",
+      url: canonical,
+      ...(ogImg ? { images: [ogImg] } : {}),
     },
     twitter: {
       card: "summary_large_image",
       title,
       description,
+      ...(ogImg ? { images: [ogImg] } : {}),
     },
   };
 }
@@ -154,35 +170,48 @@ async function getNoteData(subjectSlug: string, noteSlug: string) {
 
   if (!currentNote) return null;
 
-  const allNotes = (await Note.find({
-    subject: subject._id,
-    $or: [
-      { status: "published" },
-      { status: "scheduled", scheduledPublishDate: { $lte: now } },
-    ],
-  })
-    .select("title slug order chapter")
-    .populate("chapter", "order")
-    .lean()) as unknown as LeanNavNote[];
+  const [chaptersRaw, allNotesRaw] = await Promise.all([
+    Chapter.find({ subject: subject._id })
+      .select("_id name slug order")
+      .sort({ order: 1, _id: 1 })
+      .lean(),
+    Note.find({
+      subject: subject._id,
+      $or: [
+        { status: "published" },
+        { status: "scheduled", scheduledPublishDate: { $lte: now } },
+      ],
+    })
+      .select("title slug order chapter")
+      .sort({ order: 1, _id: 1 })
+      .lean(),
+  ]);
 
-  allNotes.sort((a, b) => {
-    const chA = a.chapter?.order ?? 9999;
-    const chB = b.chapter?.order ?? 9999;
-    if (chA !== chB) return chA - chB;
-    return (a.order ?? 9999) - (b.order ?? 9999);
+  const outline = buildCourseOutline({
+    chapters: (chaptersRaw as Array<Record<string, unknown>>).map<OutlineChapterInput>((c) => ({
+      _id: String(c._id),
+      name: String(c.name || ""),
+      slug: c.slug ? String(c.slug) : undefined,
+      order: typeof c.order === "number" ? c.order : null,
+    })),
+    notes: (allNotesRaw as Array<Record<string, unknown>>).map<OutlineNoteInput>((n) => ({
+      _id: String(n._id),
+      title: String(n.title || ""),
+      slug: String(n.slug || ""),
+      order: typeof n.order === "number" ? n.order : null,
+      chapter: n.chapter ? String(n.chapter) : null,
+    })),
+    unassignedLabel: "Other lessons",
   });
 
-  const currentIndex = allNotes.findIndex(
-    (n) => n._id.toString() === String(currentNote._id)
-  );
+  const { prevNote, nextNote } = resolveLessonNavigation(outline.flatNotes, noteSlug);
 
   return JSON.parse(
     JSON.stringify({
       subject,
       currentNote,
-      prevNote: currentIndex > 0 ? allNotes[currentIndex - 1] : null,
-      nextNote:
-        currentIndex < allNotes.length - 1 ? allNotes[currentIndex + 1] : null,
+      prevNote,
+      nextNote,
     })
   );
 }
@@ -210,25 +239,10 @@ export default async function LessonPage({
   }
 
   const isFree = Boolean(currentNote.isFreePreview);
-  const previewContentJson = currentNote.contentJson?.content
-    ? {
-        ...currentNote.contentJson,
-        content: currentNote.contentJson.content.slice(0, 3),
-      }
-    : {
-        type: "doc",
-        content: [
-          {
-            type: "paragraph",
-            content: [
-              {
-                type: "text",
-                text: currentNote.excerpt || "Unlock the full lesson to read more.",
-              },
-            ],
-          },
-        ],
-      };
+  const previewContentJson = buildLessonGuestTeaser(
+    currentNote.contentJson as LessonJsonNode | null | undefined,
+    currentNote.excerpt,
+  );
 
   const rawResources = (currentNote.resources || []) as LeanResourceItem[];
   const publicResources = rawResources.map((r) => ({
@@ -243,6 +257,7 @@ export default async function LessonPage({
     _id: currentNote._id,
     title: currentNote.title,
     excerpt: currentNote.excerpt,
+    readTime: currentNote.readTime || undefined,
     isFreePreview: isFree,
     isRestricted: currentNote.isRestricted,
     level: currentNote.level,

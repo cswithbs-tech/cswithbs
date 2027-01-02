@@ -1,5 +1,6 @@
 import dbConnect from "@/lib/db";
 import { buildPublishedSubjectFilter } from "@/lib/publication";
+import { buildCourseOutline, type OutlineChapterInput, type OutlineNoteInput } from "@/lib/course-outline";
 import Subject from "@/models/Subject";
 import Chapter from "@/models/Chapter";
 import Note from "@/models/Note";
@@ -17,43 +18,53 @@ async function getCourseData(courseSlug: string) {
   const subject = await Subject.findOne({ slug: courseSlug, ...buildPublishedSubjectFilter() }).lean();
   if (!subject) return null;
 
-  // 2. Fetch Chapters for this subject
-  const chapters = await Chapter.find({ subject: subject._id })
-    .select("name slug subject order description")
-    .sort({ order: 1 })
-    .lean();
-
-  // 3. Fetch only lightweight metadata for published Notes (never load full HTML/JSON bodies for sidebar)
+  // 2. Fetch Chapters & lightweight published Note metadata in parallel
   const now = new Date();
-  const notes = await Note.find({
-    subject: subject._id,
-    $or: [
-      { status: "published" },
-      { status: "scheduled", scheduledPublishDate: { $lte: now } },
-    ],
-  })
-    .select("title slug order chapter isFreePreview")
-    .sort({ order: 1 })
-    .lean();
+  const [chaptersRaw, notesRaw] = await Promise.all([
+    Chapter.find({ subject: subject._id })
+      .select("name slug subject order description")
+      .sort({ order: 1, _id: 1 })
+      .lean(),
+    Note.find({
+      subject: subject._id,
+      $or: [
+        { status: "published" },
+        { status: "scheduled", scheduledPublishDate: { $lte: now } },
+      ],
+    })
+      .select("title slug order chapter isFreePreview")
+      .sort({ order: 1, _id: 1 })
+      .lean(),
+  ]);
 
-  // 4. Attach notes to their respective chapters
-  const chaptersWithNotes = chapters.map((chap: any) => ({
-    ...chap,
-    _id: chap._id.toString(),
-    subject: chap.subject.toString(),
-    notes: notes
-      .filter((n: any) => n.chapter?.toString() === chap._id.toString())
-      .map((n: any) => ({
-        ...n,
-        _id: n._id.toString(),
-        chapter: n.chapter?.toString() || null,
-      })),
+  const chapters: OutlineChapterInput[] = (chaptersRaw as Array<Record<string, unknown>>).map((c) => ({
+    _id: String(c._id),
+    name: String(c.name || ""),
+    slug: c.slug ? String(c.slug) : undefined,
+    subject: c.subject ? String(c.subject) : String(subject._id),
+    order: typeof c.order === "number" ? c.order : null,
+    description: typeof c.description === "string" ? c.description : "",
   }));
+
+  const notes: OutlineNoteInput[] = (notesRaw as Array<Record<string, unknown>>).map((n) => ({
+    _id: String(n._id),
+    title: String(n.title || ""),
+    slug: String(n.slug || ""),
+    order: typeof n.order === "number" ? n.order : null,
+    chapter: n.chapter ? String(n.chapter) : null,
+    isFreePreview: Boolean(n.isFreePreview),
+  }));
+
+  const outline = buildCourseOutline({
+    chapters,
+    notes,
+    unassignedLabel: "Other lessons",
+  });
 
   return JSON.parse(
     JSON.stringify({
       subject: { ...subject, _id: subject._id.toString() },
-      chapters: chaptersWithNotes,
+      chapters: outline.groups,
     })
   );
 }

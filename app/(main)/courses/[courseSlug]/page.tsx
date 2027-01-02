@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import dbConnect from "@/lib/db";
 import { buildPublishedSubjectFilter } from "@/lib/publication";
+import { buildCourseOutline, type OutlineChapterInput, type OutlineNoteInput } from "@/lib/course-outline";
 import Subject from "@/models/Subject";
 import Chapter from "@/models/Chapter";
 import Note from "@/models/Note";
@@ -96,34 +97,49 @@ async function getCourseData(courseSlug: string) {
     ],
   })
     .select("title slug excerpt order subject chapter readTime isFreePreview")
-    .sort({ order: 1 })
+    .sort({ order: 1, _id: 1 })
     .lean();
 
-  const chaptersWithNotes = chapters.map((chap) => ({
-    ...chap,
+  const normalizedChapters: OutlineChapterInput[] = chapters.map((chap) => ({
     _id: chap._id.toString(),
+    name: String(chap.name || ""),
+    slug: chap.slug ? String(chap.slug) : undefined,
     subject: chap.subject.toString(),
+    order: typeof chap.order === "number" ? chap.order : null,
+    description: typeof chap.description === "string" ? chap.description : "",
     // Never serialize raw URLs for premium resources into public HTML/RSC payload.
     resources: Array.isArray(chap.resources)
-      ? chap.resources.map((r: { isPremium?: boolean; url?: string; [key: string]: unknown }) =>
-          r?.isPremium ? { ...r, url: "" } : r,
+      ? chap.resources.map((r: { isPremium?: boolean; url?: string; title?: string; type?: string; _id?: unknown }) =>
+          r?.isPremium
+            ? { ...r, _id: r._id ? String(r._id) : undefined, title: String(r.title || ""), url: "" }
+            : { ...r, _id: r._id ? String(r._id) : undefined, title: String(r.title || "") },
         )
       : [],
-    notes: notes
-      .filter((n) => n.chapter?.toString() === chap._id.toString())
-      .map((n) => ({
-        ...n,
-        _id: n._id.toString(),
-        subject: n.subject?.toString() || subject._id.toString(),
-        chapter: n.chapter?.toString() || null,
-      })),
   }));
+
+  const normalizedNotes: OutlineNoteInput[] = notes.map((n) => ({
+    _id: n._id.toString(),
+    title: String(n.title || ""),
+    slug: String(n.slug || ""),
+    excerpt: typeof n.excerpt === "string" ? n.excerpt : "",
+    order: typeof n.order === "number" ? n.order : null,
+    subject: n.subject?.toString() || subject._id.toString(),
+    chapter: n.chapter?.toString() || null,
+    readTime: typeof n.readTime === "string" ? n.readTime : undefined,
+    isFreePreview: Boolean(n.isFreePreview),
+  }));
+
+  const outline = buildCourseOutline({
+    chapters: normalizedChapters,
+    notes: normalizedNotes,
+    unassignedLabel: "Other lessons",
+  });
 
   return JSON.parse(
     JSON.stringify({
       subject: { ...subject, _id: subject._id.toString() },
-      chapters: chaptersWithNotes,
-      totalNotes: notes.length,
+      chapters: outline.groups,
+      totalNotes: outline.totalNotes,
     }),
   );
 }

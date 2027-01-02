@@ -3,11 +3,13 @@ import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Note from '@/models/Note';
 import Subject from '@/models/Subject';
+import Chapter from '@/models/Chapter';
 import Notification from '@/models/Notification';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import { revalidateCourseCaches } from '@/lib/cache-invalidation';
 import { pickAllowedFields } from '@/lib/security';
+import { evaluateLessonPublishChecklist, type LessonJsonNode, type LessonResourceLike } from '@/lib/lesson-preview';
 
 // GET single note (staff or author only; public readers use /courses & /api/courses/lesson-access)
 export async function GET(
@@ -94,6 +96,95 @@ export async function PATCH(
             }
         }
 
+        // Validate resulting subject & chapter placement after merging with old document
+        const oldSubjectId = note.subject ? String(note.subject) : '';
+        const oldChapterId = note.chapter ? String(note.chapter) : '';
+        const nextSubjectId =
+            body.subject !== undefined ? String(body.subject || '').trim() : oldSubjectId;
+        const chapterProvided = 'chapter' in body;
+        const nextChapterId = chapterProvided
+            ? body.chapter === null || body.chapter === undefined || String(body.chapter).trim() === ''
+                ? ''
+                : String(body.chapter).trim()
+            : oldChapterId;
+
+        if (!nextSubjectId || !mongoose.Types.ObjectId.isValid(nextSubjectId)) {
+            return NextResponse.json(
+                { error: 'Invalid course selection.', field: 'subject' },
+                { status: 422 },
+            );
+        }
+        if (nextChapterId && !mongoose.Types.ObjectId.isValid(nextChapterId)) {
+            return NextResponse.json(
+                { error: 'Invalid chapter selection.', field: 'chapter' },
+                { status: 422 },
+            );
+        }
+
+        const subjectExists = await Subject.exists({ _id: nextSubjectId });
+        if (!subjectExists) {
+            return NextResponse.json(
+                { error: 'Selected course was not found.', field: 'subject' },
+                { status: 422 },
+            );
+        }
+
+        const subjectChanged = nextSubjectId !== oldSubjectId;
+        if (nextChapterId) {
+            const chapterMatches = await Chapter.exists({ _id: nextChapterId, subject: nextSubjectId });
+            if (!chapterMatches) {
+                return NextResponse.json(
+                    { error: 'Selected chapter does not belong to this course.', field: 'chapter' },
+                    { status: 422 },
+                );
+            }
+        }
+
+        const nextStatus = body.status !== undefined ? String(body.status) : String(note.status || 'draft');
+        const wasLive = note.status === 'published' || note.status === 'scheduled';
+        const isLiveTarget = nextStatus === 'published' || nextStatus === 'scheduled';
+        const isPreExistingUnassigned = !oldChapterId && !nextChapterId && wasLive && !subjectChanged;
+
+        if (isLiveTarget && !isPreExistingUnassigned) {
+            const check = evaluateLessonPublishChecklist({
+                title: body.title !== undefined ? String(body.title || '') : String(note.title || ''),
+                slug: body.slug !== undefined ? String(body.slug || '') : String(note.slug || ''),
+                subject: nextSubjectId,
+                chapter: nextChapterId,
+                content: body.content !== undefined ? String(body.content || '') : String(note.content || ''),
+                contentJson:
+                    body.contentJson !== undefined
+                        ? ((body.contentJson as LessonJsonNode | null) || null)
+                        : ((note.contentJson as LessonJsonNode | null) || null),
+                resources:
+                    body.resources !== undefined
+                        ? ((body.resources as LessonResourceLike[] | null) || [])
+                        : ((note.resources as LessonResourceLike[] | null) || []),
+                status: nextStatus,
+                scheduledPublishDate:
+                    body.scheduledPublishDate !== undefined
+                        ? (body.scheduledPublishDate as string | Date | null)
+                        : note.scheduledPublishDate,
+                isExistingUnassigned: isPreExistingUnassigned,
+            });
+            if (check.blockers.length > 0) {
+                const first = check.blockers[0];
+                return NextResponse.json(
+                    {
+                        error: `Cannot ${nextStatus === 'scheduled' ? 'schedule' : 'publish'} lesson: ${first.label} is required.`,
+                        field: first.key,
+                        blockers: check.blockers,
+                    },
+                    { status: 422 },
+                );
+            }
+        }
+
+        if (body.order !== undefined && body.order !== '') {
+            const parsedOrder = Number(body.order);
+            if (Number.isFinite(parsedOrder)) body.order = parsedOrder;
+        }
+
         // Recalculate read time if content changes
         if (body.content || body.contentJson) {
             let plainText = '';
@@ -109,11 +200,26 @@ export async function PATCH(
             } else if (body.content) {
                 plainText = body.content.replace(/<[^>]*>/g, ' ');
             }
-            const words = plainText.trim().split(/\s+/).length;
-            body.readTime = `${Math.ceil(words / 200)} min read`;
+            const words = plainText.trim() ? plainText.trim().split(/\s+/).length : 0;
+            body.readTime = words > 0 ? `${Math.ceil(words / 200)} min read` : '1 min read';
         }
 
-        const finalNote = await Note.findByIdAndUpdate(id, body, { new: true });
+        const setFields: Record<string, unknown> = { ...body, subject: nextSubjectId };
+        const unsetFields: Record<string, 1> = {};
+        if (chapterProvided) {
+            if (nextChapterId) {
+                setFields.chapter = nextChapterId;
+            } else {
+                delete setFields.chapter;
+                unsetFields.chapter = 1;
+            }
+        }
+        const updateDoc =
+            Object.keys(unsetFields).length > 0
+                ? { $set: setFields, $unset: unsetFields }
+                : { $set: setFields };
+
+        const finalNote = await Note.findByIdAndUpdate(id, updateDoc, { returnDocument: 'after' });
 
         // Auto-broadcast if note was just published
         const wasPublished = note.status === 'published';

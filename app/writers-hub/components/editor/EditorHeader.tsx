@@ -240,7 +240,19 @@ export function EditorHeader({
 
         {contentType !== 'note' && <div className="h-6 w-px bg-white/10 mx-1"></div>}
 
-        {contentType !== 'note' && (
+        {contentType === 'note' ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="flex gap-1.5 text-zinc-300 hover:text-accent"
+            onClick={onPreview}
+            title="Preview lesson (unsaved snapshot)"
+          >
+            <Globe size={16} />
+            <span className="hidden sm:inline">Preview lesson</span>
+            <span className="sm:hidden">Preview</span>
+          </Button>
+        ) : (
           <Button
             variant="ghost"
             size="sm"

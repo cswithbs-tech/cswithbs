@@ -20,6 +20,8 @@ import { EditorMain } from "./EditorMain";
 import { EditorSEO } from "./EditorSEO";
 import { EditorSidebar } from "./EditorSidebar";
 import { ZenModeOverlay, RestoreDraftPrompt } from "./EditorOverlays";
+import { NotePreviewModal, type NotePreviewSnapshot } from "./NotePreviewModal";
+import { evaluateLessonPublishChecklist, type LessonJsonNode } from "@/lib/lesson-preview";
 
 interface MediaItem {
   _id: string;
@@ -111,6 +113,9 @@ export default function UniversalEditor({
 
   const [showGuide, setShowGuide] = useState(false);
   const [showRevisions, setShowRevisions] = useState(false);
+  const [notePreviewSnapshot, setNotePreviewSnapshot] = useState<NotePreviewSnapshot | null>(null);
+  const [showChecklist, setShowChecklist] = useState(false);
+  const chapterAbortRef = useRef<AbortController | null>(null);
   const handleRevisionRestore = (revision: any) => {
     setFormData((prev) => ({
       ...prev,
@@ -402,21 +407,37 @@ export default function UniversalEditor({
 
   useEffect(() => {
     if (contentType !== 'note' || !formData.subject) {
+      chapterAbortRef.current?.abort();
       setChapters([]);
       return;
     }
+    chapterAbortRef.current?.abort();
+    const controller = new AbortController();
+    chapterAbortRef.current = controller;
     setLoadingChapters(true);
-    fetch(`/api/writers-hub/chapters?subject=${formData.subject}`)
-      .then((res) => res.json())
+    fetch(`/api/writers-hub/chapters?subject=${encodeURIComponent(formData.subject)}`, {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
+        if (controller.signal.aborted) return;
         if (Array.isArray(data)) {
           setChapters(data);
-        } else if (data.chapters && Array.isArray(data.chapters)) {
+        } else if (data?.chapters && Array.isArray(data.chapters)) {
           setChapters(data.chapters);
+        } else {
+          setChapters([]);
         }
       })
-      .catch((err) => console.error(err))
-      .finally(() => setLoadingChapters(false));
+      .catch((err) => {
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          console.error(err);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingChapters(false);
+      });
+    return () => controller.abort();
   }, [contentType, formData.subject]);
 
   useEffect(() => {
@@ -444,6 +465,13 @@ export default function UniversalEditor({
     ) {
       const checked = (e.target as HTMLInputElement).checked;
       setFormData((prev) => ({ ...prev, [name]: checked }) as any);
+    } else if (contentType === "note" && name === "subject") {
+      // Changing course clears stale chapter selection & aborts previous chapter fetch
+      // (does NOT affect initial edit hydration, which populates formData directly via useEffect)
+      chapterAbortRef.current?.abort();
+      setChapters([]);
+      setFormData((prev) => ({ ...prev, subject: value, chapter: "" } as typeof prev));
+      setIsDirty(true);
     } else {
       setFormData((prev) => ({ ...prev, [name]: value }) as any);
       setIsDirty(true);
@@ -539,9 +567,12 @@ export default function UniversalEditor({
         seoTitle: currentData.seoTitle || currentData.title,
         seoDescription: currentData.seoDescription || currentData.excerpt,
         ogImage: currentData.ogImage || currentData.image,
+        // Keep blank lesson canonical blank in storage so lesson generateMetadata resolves /courses/{courseSlug}/{lessonSlug}
         canonicalUrl:
-          currentData.canonicalUrl ||
-          `${window.location.origin}/blog/${currentData.slug}`,
+          contentType === "note"
+            ? currentData.canonicalUrl || ""
+            : currentData.canonicalUrl ||
+              `${window.location.origin}/blog/${currentData.slug}`,
         // Ensure date is sent as ISO String (UTC) if it exists
         scheduledPublishDate: currentData.scheduledPublishDate
           ? new Date(currentData.scheduledPublishDate).toISOString()
@@ -621,6 +652,26 @@ export default function UniversalEditor({
   };
 
   const handlePreview = () => {
+    if (contentType === "note") {
+      // In-editor visual preview snapshot (never routes to /blog or saves/publishes)
+      const latestHtml = editorInstance?.getHTML?.() ?? formData.content ?? "";
+      const latestJson = (editorInstance?.getJSON?.() ?? formData.contentJson ?? null) as LessonJsonNode | null;
+      const chapterObj = chapters.find(
+        (c: { _id?: string; id?: string; name?: string }) =>
+          String(c._id || c.id || "") === String(formData.chapter || ""),
+      );
+      setNotePreviewSnapshot({
+        title: formData.title || "",
+        excerpt: formData.excerpt || "",
+        chapterName: chapterObj?.name || "",
+        coverImage: formData.image || "",
+        content: latestHtml,
+        contentJson: latestJson,
+        isFreePreview: Boolean(formData.isFreePreview),
+        resources: Array.isArray(formData.resources) ? formData.resources : [],
+      });
+      return;
+    }
     if (!formData.slug) {
       showToast("Please add a URL slug first.", "error");
       return;
@@ -810,6 +861,26 @@ export default function UniversalEditor({
             showToast("Excerpt is missing", "error");
             return false;
           }
+          if (contentType === "note") {
+            const checklist = evaluateLessonPublishChecklist({
+              title: formData.title,
+              slug: formData.slug,
+              subject: formData.subject,
+              chapter: formData.chapter,
+              content: editorInstance?.getHTML?.() ?? formData.content,
+              contentJson: (editorInstance?.getJSON?.() ?? formData.contentJson) as LessonJsonNode | null,
+              resources: formData.resources,
+              status: "published",
+              order: Number(formData.order),
+              canonicalUrl: formData.canonicalUrl,
+              isExistingUnassigned: Boolean(isEdit && !initialData?.chapter && (initialData?.status === "published" || initialData?.status === "scheduled")),
+            });
+            if (checklist.blockers.length > 0) {
+              setShowChecklist(true);
+              showToast(`Before publishing: ${checklist.blockers[0].label} is required`, "error");
+              return false;
+            }
+          }
           return true;
         }}
         isSubmitting={isSubmitting}
@@ -818,6 +889,62 @@ export default function UniversalEditor({
         showHistory={isEdit}
         isSuperAdmin={isSuperAdmin}
       />
+
+      {contentType === "note" && !isZenMode && (() => {
+        const checklist = evaluateLessonPublishChecklist({
+          title: formData.title,
+          slug: formData.slug,
+          subject: formData.subject,
+          chapter: formData.chapter,
+          content: formData.content,
+          contentJson: formData.contentJson as LessonJsonNode | null,
+          resources: formData.resources,
+          status: formData.status,
+          scheduledPublishDate: formData.scheduledPublishDate,
+          order: Number(formData.order),
+          canonicalUrl: formData.canonicalUrl,
+          isExistingUnassigned: Boolean(isEdit && !initialData?.chapter && (initialData?.status === "published" || initialData?.status === "scheduled")),
+        });
+        return (
+          <div className="mb-6 rounded-xl border border-white/10 bg-zinc-950/60 px-4 py-3 text-xs">
+            <button
+              type="button"
+              onClick={() => setShowChecklist((v) => !v)}
+              className="w-full flex items-center justify-between gap-3 text-left"
+              aria-expanded={showChecklist}
+            >
+              <span className="font-semibold text-zinc-200">
+                Before publishing
+              </span>
+              <span className="flex items-center gap-2 font-mono text-[11px]">
+                <span className={checklist.blockers.length > 0 ? "text-red-400" : "text-emerald-400"}>
+                  {checklist.blockers.length === 0 ? "Ready" : `${checklist.blockers.length} required`}
+                </span>
+                {checklist.warnings.length > 0 && (
+                  <span className="text-amber-400">
+                    · {checklist.warnings.length} warning{checklist.warnings.length > 1 ? "s" : ""}
+                  </span>
+                )}
+              </span>
+            </button>
+            {showChecklist && (
+              <ul className="mt-3 pt-3 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {checklist.items.map((item) => (
+                  <li key={item.key} className="flex items-start gap-2">
+                    <span className={item.ok ? "text-emerald-400" : item.level === "blocker" ? "text-red-400" : "text-amber-400"}>
+                      {item.ok ? "✓" : item.level === "blocker" ? "✕" : "!"}
+                    </span>
+                    <span className="text-zinc-300">
+                      {item.label}
+                      {item.detail && <span className="block text-[10px] text-zinc-500">{item.detail}</span>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        );
+      })()}
 
       <RevisionsModal
         isOpen={showRevisions}
@@ -923,6 +1050,14 @@ export default function UniversalEditor({
         )}
       </div>
       <EditorGuide isOpen={showGuide} onClose={() => setShowGuide(false)} />
+
+      {contentType === "note" && (
+        <NotePreviewModal
+          open={Boolean(notePreviewSnapshot)}
+          snapshot={notePreviewSnapshot}
+          onClose={() => setNotePreviewSnapshot(null)}
+        />
+      )}
     </div>
   );
 }

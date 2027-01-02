@@ -383,8 +383,8 @@ export function EditorSidebar({
                     onChange={handleChange}
                     className="w-full bg-[#121212] border border-white/10 rounded-md px-3 py-1.5 text-white text-[13px] focus:outline-none focus:border-accent/50 transition-colors"
                   >
-                    <option value="" disabled>
-                      Select Module
+                    <option value="" disabled={formData.status !== "draft"}>
+                      {formData.status === "draft" ? "No module (draft only)" : "Select Module"}
                     </option>
                     {loadingChapters ? (
                       <option disabled>Loading...</option>

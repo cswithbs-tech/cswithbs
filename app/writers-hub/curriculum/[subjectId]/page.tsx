@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
@@ -9,17 +9,24 @@ import {
   BookOpen, 
   Plus, 
   Trash2, 
-  GripVertical, 
   FileText, 
   Settings, 
   Edit3,
   X,
-  Upload,
   Link as LinkIcon,
-  Download
+  Download,
+  Search,
+  AlertTriangle,
+  RefreshCw
 } from "lucide-react";
 import { useToast } from "@/app/context/ToastContext";
 import { ConfirmDialog } from "@/app/components/ui/ConfirmDialog";
+import {
+  buildCourseOutline,
+  findDuplicateOrders,
+  type OutlineChapterInput,
+  type OutlineNoteInput,
+} from "@/lib/course-outline";
 
 export default function SubjectCurriculumPage() {
   const params = useParams();
@@ -30,8 +37,13 @@ export default function SubjectCurriculumPage() {
 
   const [subject, setSubject] = useState<any>(null);
   const [chapters, setChapters] = useState<any[]>([]);
-  const [notes, setNotes] = useState<any[]>([]);
+  const [notes, setNotes] = useState<OutlineNoteInput[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string>("");
+  const [datasetChanged, setDatasetChanged] = useState(false);
+  const [searchFilter, setSearchFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "draft" | "scheduled" | "published">("all");
+  const abortRef = useRef<AbortController | null>(null);
 
   // States for Subject Settings (Update)
   const [showSubjectSettings, setShowSubjectSettings] = useState(false);
@@ -65,37 +77,98 @@ export default function SubjectCurriculumPage() {
   const [resourceFile, setResourceFile] = useState<File | null>(null);
   const [uploadingResource, setUploadingResource] = useState(false);
 
-  const loadCurriculum = () => {
+  const loadCurriculum = useCallback(async () => {
     if (!subjectId) return;
-    Promise.all([
-      fetch("/api/writers-hub/subjects").then((res) => res.json()),
-      fetch(`/api/writers-hub/chapters?subject=${subjectId}`).then((res) => res.json()),
-      fetch(`/api/writers-hub/notes?subject=${subjectId}&limit=1000`).then((res) => res.json()),
-    ])
-      .then(([subjectsData, chaptersData, notesData]) => {
-        const allSubjects = subjectsData.subjects || subjectsData || [];
-        const foundSubject = allSubjects.find((s: any) => s._id === subjectId);
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
-        if (!foundSubject) {
-          showToast("Subject not found", "error");
-          router.push("/writers-hub/curriculum");
-          return;
+    setLoading(true);
+    setLoadError("");
+    setDatasetChanged(false);
+
+    try {
+      const [subjectsRes, chaptersRes, firstPageRes] = await Promise.all([
+        fetch("/api/writers-hub/subjects", { signal: controller.signal }),
+        fetch(`/api/writers-hub/chapters?subject=${encodeURIComponent(subjectId)}`, {
+          signal: controller.signal,
+        }),
+        fetch(
+          `/api/writers-hub/notes?view=curriculum&subject=${encodeURIComponent(subjectId)}&limit=100&page=1`,
+          { signal: controller.signal },
+        ),
+      ]);
+
+      if (!subjectsRes.ok || !chaptersRes.ok || !firstPageRes.ok) {
+        throw new Error("Couldn’t load the full curriculum");
+      }
+
+      const [subjectsData, chaptersData, firstNotesData] = await Promise.all([
+        subjectsRes.json(),
+        chaptersRes.json(),
+        firstPageRes.json(),
+      ]);
+
+      if (controller.signal.aborted) return;
+
+      const allSubjects = subjectsData.subjects || subjectsData || [];
+      const foundSubject = allSubjects.find((s: { _id: string }) => s._id === subjectId);
+      if (!foundSubject) {
+        showToast("Subject not found", "error");
+        router.push("/writers-hub/curriculum");
+        return;
+      }
+
+      // Fetch remaining pages up to totalPages (limit=100 per page), deduplicating by _id
+      const expectedTotal = Number(firstNotesData.total || 0);
+      const totalPages = Math.max(1, Number(firstNotesData.totalPages || 1));
+      const deduped = new Map<string, OutlineNoteInput>();
+      for (const n of (firstNotesData.notes || []) as OutlineNoteInput[]) {
+        if (n?._id) deduped.set(String(n._id), n);
+      }
+
+      for (let p = 2; p <= totalPages; p += 1) {
+        const pageRes = await fetch(
+          `/api/writers-hub/notes?view=curriculum&subject=${encodeURIComponent(subjectId)}&limit=100&page=${p}`,
+          { signal: controller.signal },
+        );
+        if (!pageRes.ok) {
+          throw new Error("Couldn’t load the full curriculum");
         }
-        setSubject(foundSubject);
+        const pageData = await pageRes.json();
+        if (controller.signal.aborted) return;
+        for (const n of (pageData.notes || []) as OutlineNoteInput[]) {
+          if (n?._id) deduped.set(String(n._id), n);
+        }
+      }
 
-        setChapters(chaptersData.chapters || chaptersData || []);
-        setNotes(notesData.notes || []);
-      })
-      .catch((err) => {
-        console.error(err);
-        showToast("Error loading curriculum", "error");
-      })
-      .finally(() => setLoading(false));
-  };
+      if (deduped.size !== expectedTotal) {
+        setDatasetChanged(true);
+      }
+
+      setSubject(foundSubject);
+      setChapters(chaptersData.chapters || chaptersData || []);
+      setNotes(Array.from(deduped.values()));
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      console.error(err);
+      setLoadError("Couldn’t load the full curriculum");
+    } finally {
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
+    }
+  }, [subjectId, router, showToast]);
 
   useEffect(() => {
-    loadCurriculum();
-  }, [subjectId]);
+    const timer = window.setTimeout(() => {
+      void loadCurriculum();
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      abortRef.current?.abort();
+    };
+  }, [loadCurriculum]);
 
   const openSubjectSettings = () => {
     setSubjectForm({
@@ -295,6 +368,20 @@ export default function SubjectCurriculumPage() {
     }
   };
 
+  const outline = useMemo(
+    () =>
+      buildCourseOutline({
+        chapters: chapters as OutlineChapterInput[],
+        notes,
+        unassignedLabel: "Unassigned",
+      }),
+    [chapters, notes],
+  );
+  const duplicateChapterOrders = useMemo(
+    () => findDuplicateOrders(outline.groups.filter((g) => !g.isVirtualUnassigned)),
+    [outline.groups],
+  );
+
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[50vh]">
@@ -303,7 +390,29 @@ export default function SubjectCurriculumPage() {
     );
   }
 
+  if (loadError) {
+    return (
+      <div className="max-w-xl mx-auto py-20 text-center space-y-4">
+        <AlertTriangle className="w-10 h-10 text-red-400 mx-auto" />
+        <h2 className="text-xl font-bold text-white">{loadError}</h2>
+        <p className="text-sm text-zinc-400">
+          We couldn’t retrieve every module and lesson for this course. Please try again.
+        </p>
+        <button
+          type="button"
+          onClick={() => void loadCurriculum()}
+          className="inline-flex items-center gap-2 bg-accent text-black px-5 py-2.5 rounded-lg text-sm font-semibold hover:bg-accent/90"
+        >
+          <RefreshCw className="w-4 h-4" /> Retry
+        </button>
+      </div>
+    );
+  }
+
   if (!subject) return null;
+
+  const qNorm = searchFilter.normalize("NFC").trim().toLowerCase();
+  const isFiltering = qNorm.length > 0 || statusFilter !== "all";
 
   return (
     <div className="max-w-5xl mx-auto pb-20 animate-fade-in space-y-8">
@@ -366,31 +475,91 @@ export default function SubjectCurriculumPage() {
 
       {/* Modules (Chapters) List */}
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
+        {datasetChanged && (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+            <span>The course changed while loading pages. Reload to ensure the outline is complete.</span>
+            <button
+              type="button"
+              onClick={() => void loadCurriculum()}
+              className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 px-3 py-1 font-semibold hover:bg-amber-500/30 shrink-0"
+            >
+              <RefreshCw className="w-3 h-3" /> Reload
+            </button>
+          </div>
+        )}
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <h2 className="text-xl font-bold text-white flex items-center gap-2">
             Course Structure
             <span className="text-xs bg-white/10 text-zinc-400 px-2 py-1 rounded-full font-normal">
-              {chapters.length} Modules
+              {chapters.length} Modules · {outline.totalNotes} Lessons
             </span>
           </h2>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchFilter}
+                onChange={(e) => setSearchFilter(e.target.value)}
+                placeholder="Search lessons..."
+                aria-label="Search lessons in curriculum"
+                className="bg-zinc-900 border border-white/10 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-accent/50"
+              />
+            </div>
+            {(["all", "draft", "scheduled", "published"] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium capitalize transition-colors border ${
+                  statusFilter === st
+                    ? "bg-accent text-black border-accent font-semibold"
+                    : "bg-zinc-900 text-zinc-400 border-white/10 hover:text-white"
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="space-y-4">
-          {chapters.length === 0 ? (
+          {outline.groups.length === 0 ? (
             <div className="bg-zinc-900/40 border border-white/5 border-dashed rounded-xl p-12 text-center text-zinc-500">
               <p>No modules created yet. Add your first module below.</p>
             </div>
           ) : (
-            chapters.map(chapter => {
-              // Get notes belonging to this chapter
-              const chapterNotes = notes.filter(n => 
-                (n.chapter?._id === chapter._id || n.chapter === chapter._id)
-              );
+            outline.groups.map((chapter) => {
+              const allChapterNotes = chapter.notes || [];
+              const duplicateLessonOrders = findDuplicateOrders(allChapterNotes);
+              const chapterNotes = allChapterNotes.filter((n) => {
+                if (statusFilter !== "all" && String(n.status || "draft") !== statusFilter) {
+                  return false;
+                }
+                if (qNorm && !n.title.normalize("NFC").toLowerCase().includes(qNorm)) {
+                  return false;
+                }
+                return true;
+              });
+              if (isFiltering && chapterNotes.length === 0 && !chapter.name.normalize("NFC").toLowerCase().includes(qNorm)) {
+                return null;
+              }
+              const isChapterTie =
+                !chapter.isVirtualUnassigned &&
+                chapter.order !== null &&
+                duplicateChapterOrders.has(chapter.order);
 
               return (
-                <div key={chapter._id} className="bg-zinc-900 border border-white/5 rounded-xl overflow-hidden shadow-lg">
+                <div
+                  key={chapter._id}
+                  className={`bg-zinc-900 border rounded-xl overflow-hidden shadow-lg ${
+                    chapter.isVirtualUnassigned ? "border-amber-500/30" : "border-white/5"
+                  }`}
+                >
                   {/* Module Header / Settings Form */}
-                  {editingChapterId === chapter._id ? (
+                  {!chapter.isVirtualUnassigned && editingChapterId === chapter._id ? (
                     <form onSubmit={(e) => handleUpdateChapter(e, chapter._id)} className="bg-zinc-950 p-4 border-b border-white/5">
                       <div className="flex gap-4 items-start">
                         <div>
@@ -444,32 +613,53 @@ export default function SubjectCurriculumPage() {
                   ) : (
                     <div className="bg-zinc-950 p-4 border-b border-white/5 flex items-center justify-between group">
                       <div className="flex items-center gap-4">
-                        <div className="w-8 h-8 rounded-lg bg-zinc-800 flex items-center justify-center font-bold text-zinc-400 text-sm border border-white/5">
-                          {chapter.order}
+                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-sm border ${
+                          chapter.isVirtualUnassigned
+                            ? "bg-amber-500/10 text-amber-400 border-amber-500/30"
+                            : "bg-zinc-800 text-zinc-400 border-white/5"
+                        }`}>
+                          {chapter.isVirtualUnassigned ? "!" : (chapter.order ?? 0)}
                         </div>
                         <div>
-                          <h3 className="text-white font-semibold text-base">{chapter.name}</h3>
+                          <h3 className="text-white font-semibold text-base flex flex-wrap items-center gap-2">
+                            {chapter.name}
+                            <span className="text-[11px] font-mono text-zinc-500 font-normal">
+                              ({allChapterNotes.length})
+                            </span>
+                            {isChapterTie && (
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                Duplicate order
+                              </span>
+                            )}
+                          </h3>
                           {chapter.description && (
                             <p className="text-xs text-zinc-500 mt-0.5">{chapter.description}</p>
                           )}
+                          {chapter.isVirtualUnassigned && (
+                            <p className="text-xs text-amber-400/80 mt-0.5">
+                              These lessons have no valid chapter in this course. Edit each lesson to assign one.
+                            </p>
+                          )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-all">
-                        <button
-                          onClick={() => openEditChapter(chapter)}
-                          className="p-2 text-zinc-400 hover:text-accent rounded-lg hover:bg-accent/10"
-                          title="Module Settings"
-                        >
-                          <Settings className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => setConfirmDeleteChapter(chapter._id)}
-                          className="p-2 text-zinc-400 hover:text-red-400 rounded-lg hover:bg-red-400/10"
-                          title="Delete Module"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
+                      {!chapter.isVirtualUnassigned && (
+                        <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-all">
+                          <button
+                            onClick={() => openEditChapter(chapter)}
+                            className="p-2 text-zinc-400 hover:text-accent rounded-lg hover:bg-accent/10"
+                            title="Module Settings"
+                          >
+                            <Settings className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => setConfirmDeleteChapter(chapter._id)}
+                            className="p-2 text-zinc-400 hover:text-red-400 rounded-lg hover:bg-red-400/10"
+                            title="Delete Module"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -477,37 +667,54 @@ export default function SubjectCurriculumPage() {
                   <div className="p-2 space-y-1">
                     {chapterNotes.length === 0 ? (
                       <div className="p-4 text-xs text-zinc-500 italic text-center">
-                        No lessons in this module.
+                        {isFiltering ? "No lessons match the current filter." : "No lessons in this module."}
                       </div>
                     ) : (
-                      chapterNotes.map(note => (
-                        <div key={note._id} className="flex items-center justify-between p-3 rounded-lg hover:bg-white/[0.02] transition-colors group/note border border-transparent hover:border-white/5">
-                          <div className="flex items-center gap-3">
-                            <FileText className="w-4 h-4 text-zinc-500 group-hover/note:text-accent transition-colors" />
-                            <div>
-                              <div className="text-sm text-zinc-200 group-hover/note:text-white font-medium">{note.title}</div>
-                              <div className="text-[10px] text-zinc-500 flex items-center gap-2 mt-0.5">
-                                <span className={`capitalize ${note.status === 'published' ? 'text-emerald-400' : 'text-amber-400'}`}>
-                                  {note.status}
-                                </span>
-                                <span>•</span>
-                                <span>{note.author?.name || 'Unknown Author'}</span>
+                      chapterNotes.map((note) => {
+                        const isOrderTie =
+                          typeof note.order === "number" && duplicateLessonOrders.has(note.order);
+                        const authorName =
+                          typeof note.author === "object" && note.author
+                            ? note.author.name || "Unknown Author"
+                            : "Unknown Author";
+                        return (
+                          <div key={note._id} className="flex items-center justify-between p-3 rounded-lg hover:bg-white/[0.02] transition-colors group/note border border-transparent hover:border-white/5">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <FileText className="w-4 h-4 text-zinc-500 group-hover/note:text-accent transition-colors shrink-0" />
+                              <div className="min-w-0">
+                                <div className="text-sm text-zinc-200 group-hover/note:text-white font-medium break-words">
+                                  {note.title}
+                                </div>
+                                <div className="text-[10px] text-zinc-500 flex flex-wrap items-center gap-2 mt-0.5">
+                                  <span className="font-mono text-zinc-400">#{note.order ?? 0}</span>
+                                  {isOrderTie && (
+                                    <span className="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                      Order tie
+                                    </span>
+                                  )}
+                                  <span>•</span>
+                                  <span className={`capitalize ${note.status === 'published' ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                    {note.status}
+                                  </span>
+                                  <span>•</span>
+                                  <span>{authorName}</span>
+                                </div>
                               </div>
                             </div>
+                            <Link
+                              href={`/writers-hub/editor?id=${note._id}&type=note`}
+                              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-white opacity-100 sm:opacity-0 sm:group-hover/note:opacity-100 transition-all rounded-lg hover:bg-white/10 shrink-0"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              Edit Lesson
+                            </Link>
                           </div>
-                          <Link
-                            href={`/writers-hub/editor?id=${note._id}&type=note`}
-                            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-white opacity-0 group-hover/note:opacity-100 transition-all rounded-lg hover:bg-white/10"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            Edit Lesson
-                          </Link>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
 
                     {/* Inline Resources List */}
-                    {chapter.resources && chapter.resources.length > 0 && (
+                    {!chapter.isVirtualUnassigned && chapter.resources && chapter.resources.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-white/5 space-y-1">
                         <div className="px-3 py-1.5 text-[10px] font-bold text-zinc-500 uppercase tracking-widest flex items-center gap-2">
                           <BookOpen className="w-3 h-3" /> Study Materials
@@ -552,22 +759,24 @@ export default function SubjectCurriculumPage() {
                     )}
 
                     {/* Action Buttons */}
-                    <div className="p-2 border-t border-white/5 mt-2 pt-3 flex items-center gap-3">
-                      <Link
-                        href={`/writers-hub/editor?type=note&subject=${subject._id}&chapter=${chapter._id}`}
-                        className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-accent px-3 py-2 rounded-lg hover:bg-accent/10 transition-colors w-max"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        Add Lesson
-                      </Link>
-                      <button
-                        onClick={() => setManagingResourcesFor(chapter._id)}
-                        className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-accent px-3 py-2 rounded-lg hover:bg-accent/10 transition-colors w-max"
-                      >
-                        <BookOpen className="w-3.5 h-3.5" />
-                        Add Resource
-                      </button>
-                    </div>
+                    {!chapter.isVirtualUnassigned && (
+                      <div className="p-2 border-t border-white/5 mt-2 pt-3 flex items-center gap-3">
+                        <Link
+                          href={`/writers-hub/editor?type=note&subject=${subject._id}&chapter=${chapter._id}`}
+                          className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-accent px-3 py-2 rounded-lg hover:bg-accent/10 transition-colors w-max"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add Lesson
+                        </Link>
+                        <button
+                          onClick={() => setManagingResourcesFor(chapter._id)}
+                          className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-accent px-3 py-2 rounded-lg hover:bg-accent/10 transition-colors w-max"
+                        >
+                          <BookOpen className="w-3.5 h-3.5" />
+                          Add Resource
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               );

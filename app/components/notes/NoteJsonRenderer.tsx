@@ -15,6 +15,7 @@ import * as katex from "katex";
 import "katex/dist/katex.min.css";
 import * as mermaid from "mermaid";
 import { getEditorTextColorStyle } from "@/lib/theme-colors";
+import { lessonAnchor, resolveHeadingAnchor } from "@/lib/lesson-anchor";
 
 /* --------------------------------------------------------------------------------
  * TYPES
@@ -36,6 +37,7 @@ type JSONContent = {
  * -------------------------------------------------------------------------------- */
 type RendererContextType = {
   onImageClick?: (src: string) => void;
+  usedHeadingIds?: Set<string>;
 };
 
 const RendererContext = createContext<RendererContextType>({});
@@ -399,8 +401,11 @@ export const NoteJsonRenderer = ({
   const nodes = Array.isArray(content) ? content : content.content;
   if (!nodes) return null;
 
+  // Fresh per-lesson Set in document order (never global state!)
+  const usedHeadingIds = new Set<string>();
+
   return (
-    <RendererContext.Provider value={{ onImageClick }}>
+    <RendererContext.Provider value={{ onImageClick, usedHeadingIds }}>
       {nodes.map((node, index) => (
         <NodeRenderer
           key={`node-${index}`}
@@ -425,7 +430,7 @@ const NodeRenderer = ({
   isFirst?: boolean;
   pageTitle?: string;
 }) => {
-  const { onImageClick } = useContext(RendererContext);
+  const { onImageClick, usedHeadingIds } = useContext(RendererContext);
 
   switch (node.type) {
     case "doc":
@@ -460,18 +465,22 @@ const NodeRenderer = ({
           ? rawLevel
           : 1;
       const Tag = `h${level}` as React.ElementType;
-      const textContent = node.content?.map((c) => c.text).join(" ") || "";
-      const slug = textContent.toLowerCase().replace(/[^\w]+/g, "-");
+      const textContent = node.content?.map((c) => c.text || "").join(" ") || "";
 
       // Hide if it's the very first node, it's an H1, and it exactly matches the page title
       if (isFirst && level === 1 && pageTitle && textContent.trim().toLowerCase() === pageTitle.trim().toLowerCase()) {
         return null;
       }
 
+      const idSet = usedHeadingIds || new Set<string>();
+      const slug = node.attrs?.id
+        ? resolveHeadingAnchor(String(node.attrs.id), textContent, idSet)
+        : lessonAnchor(textContent, idSet);
+
       return (
         <Tag 
           id={slug} 
-          className={`group flex items-center ${sanitizeClass(node.attrs?.class) || ''}`.trim()}
+          className={`group flex items-center scroll-mt-28 ${sanitizeClass(node.attrs?.class) || ''}`.trim()}
           style={{ textAlign: node.attrs?.textAlign }}
         >
           {node.content?.map((c, i) =>

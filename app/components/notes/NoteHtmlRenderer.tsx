@@ -8,6 +8,7 @@ import "highlight.js/styles/atom-one-dark.css";
 import * as mermaid from "mermaid";
 import { sanitizeHtmlContent } from "@/lib/security";
 import { normalizeInlineColorsForTheme } from "@/lib/theme-colors";
+import { resolveHeadingAnchor } from "@/lib/lesson-anchor";
 
 // Initialize mermaid for frontend
 if (typeof window !== "undefined") {
@@ -133,20 +134,28 @@ export const NoteHtmlRenderer = ({
         wrapper.insertBefore(topBar, pre);
       });
 
-      // 3. Heading Anchors
-      if (showHeadingAnchors) {
-        const headings = containerRef.current.querySelectorAll("h2, h3");
-        headings.forEach((h) => {
-          if (h.querySelector(".anchor-link")) return;
-          const anchor = document.createElement("a");
-          anchor.className =
-            "anchor-link ml-2 opacity-0 focus:opacity-100 group-hover:opacity-100 transition-opacity text-accent no-underline";
-          anchor.href = `#${h.id}`;
-          anchor.innerHTML = "#";
-          h.classList.add("group", "flex", "items-center");
-          h.appendChild(anchor);
-        });
-      }
+      // 3. Shared Unicode-safe Heading IDs & Anchors (fresh per-lesson Set in document order)
+      const allHeadings = containerRef.current.querySelectorAll("h1, h2, h3, h4, h5, h6");
+      const usedHeadingIds = new Set<string>();
+      allHeadings.forEach((h) => {
+        const headingText = (h.textContent || "").replace(/#$/, "").trim();
+        const safeId = resolveHeadingAnchor(h.id, headingText, usedHeadingIds);
+        h.id = safeId;
+        h.classList.add("scroll-mt-28");
+
+        if (showHeadingAnchors && (h.tagName === "H2" || h.tagName === "H3")) {
+          let anchor = h.querySelector(".anchor-link") as HTMLAnchorElement | null;
+          if (!anchor) {
+            anchor = document.createElement("a");
+            anchor.className =
+              "anchor-link ml-2 opacity-0 focus:opacity-100 group-hover:opacity-100 transition-opacity text-accent no-underline";
+            anchor.textContent = "#";
+            h.classList.add("group", "flex", "items-center");
+            h.appendChild(anchor);
+          }
+          anchor.href = `#${safeId}`;
+        }
+      });
 
       // 4. Math Rendering
       const mathNodes = containerRef.current.querySelectorAll(
