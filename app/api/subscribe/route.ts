@@ -43,7 +43,7 @@ export async function POST(req: Request) {
 
     await dbConnect();
 
-    const result = await requestNewsletterConfirmation({
+    await requestNewsletterConfirmation({
       email: cleanEmail,
       source,
       consentSource: source,
@@ -53,17 +53,10 @@ export async function POST(req: Request) {
     });
 
     // Always return the same neutral response to prevent address enumeration
-    const pending = result.reason !== "already_confirmed";
-    return NextResponse.json(
-      { success: true, pending, message: NEUTRAL_SUCCESS_MESSAGE },
-      { status: result.requested ? 200 : 200 },
-    );
+    return NextResponse.json({ success: true, message: NEUTRAL_SUCCESS_MESSAGE });
   } catch (error) {
     if ((error as { code?: number })?.code === 11000) {
-      return NextResponse.json(
-        { success: true, pending: true, message: NEUTRAL_SUCCESS_MESSAGE },
-        { status: 200 },
-      );
+      return NextResponse.json({ success: true, message: NEUTRAL_SUCCESS_MESSAGE });
     }
     console.error("Subscription error");
     return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });

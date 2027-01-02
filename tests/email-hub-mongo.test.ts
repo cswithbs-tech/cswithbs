@@ -1046,160 +1046,235 @@ async function main() {
     // Covers valid, duplicate, expired, obsolete after resend, legacy repair,
     // unsubscribed, suppressed, and guarded renewal.
     // -------------------------------------------------------------------------
-    await test("Mongo: POST /api/subscribe/confirm works end-to-end with Mongoose 9 updatePipeline", async () => {
-      process.env.MONGODB_URI = mongoUri;
-      const { POST: confirmPost } = await import("../app/api/subscribe/confirm/route");
-      await Subscriber.deleteMany({});
-      const callConfirm = async (token: string, ipSuffix: number) => {
-        const req = new Request("http://127.0.0.1:3000/api/subscribe/confirm", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-forwarded-for": `10.20.30.${ipSuffix}`,
-          },
-          body: JSON.stringify({ token }),
+    // The fake confirmation transport is still subject to runtime delivery flags.
+    const priorConfirmFlag = process.env.NEWSLETTER_CONFIRM_EMAIL_ENABLED;
+    const priorDeployment = process.env.VERCEL_ENV;
+    try {
+      process.env.NEWSLETTER_CONFIRM_EMAIL_ENABLED = "true";
+      delete process.env.VERCEL_ENV;
+      await test("Mongo: POST /api/subscribe/confirm works end-to-end with Mongoose 9 updatePipeline", async () => {
+        process.env.MONGODB_URI = mongoUri;
+        const { POST: confirmPost } = await import("../app/api/subscribe/confirm/route");
+        await Subscriber.deleteMany({});
+        const callConfirm = async (token: string, ipSuffix: number) => {
+          const req = new Request("http://127.0.0.1:3000/api/subscribe/confirm", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-forwarded-for": `10.20.30.${ipSuffix}`,
+            },
+            body: JSON.stringify({ token }),
+          });
+          const res = await confirmPost(req);
+          return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+        };
+
+        // 1. Valid pending token -> 200, confirmed + double_opt_in, token cleared
+        const tok1 = createConfirmationToken();
+        await Subscriber.create({
+          email: "confirm-ok@example.com",
+          active: false,
+          status: "pending",
+          consentStatus: "none",
+          confirmTokenHash: tok1.tokenHash,
+          confirmTokenExpiresAt: tok1.expiresAt,
         });
-        const res = await confirmPost(req);
-        return { status: res.status, body: (await res.json()) as Record<string, unknown> };
-      };
+        const r1 = await callConfirm(tok1.rawToken, 1);
+        assert.equal(r1.status, 200);
+        const okSub = (await Subscriber.findOne({ email: "confirm-ok@example.com" }).select("+confirmTokenHash").lean()) as {
+          status: string;
+          active: boolean;
+          consentStatus: string;
+          confirmTokenHash: string | null;
+        };
+        assert.equal(okSub.status, "confirmed");
+        assert.equal(okSub.active, true);
+        assert.equal(okSub.consentStatus, "double_opt_in");
+        assert.equal(okSub.confirmTokenHash, null);
 
-      // 1. Valid pending token -> 200, confirmed + double_opt_in, token cleared
-      const tok1 = createConfirmationToken();
-      await Subscriber.create({
-        email: "confirm-ok@example.com",
-        active: false,
-        status: "pending",
-        consentStatus: "none",
-        confirmTokenHash: tok1.tokenHash,
-        confirmTokenExpiresAt: tok1.expiresAt,
-      });
-      const r1 = await callConfirm(tok1.rawToken, 1);
-      assert.equal(r1.status, 200);
-      const okSub = (await Subscriber.findOne({ email: "confirm-ok@example.com" }).select("+confirmTokenHash").lean()) as {
-        status: string;
-        active: boolean;
-        consentStatus: string;
-        confirmTokenHash: string | null;
-      };
-      assert.equal(okSub.status, "confirmed");
-      assert.equal(okSub.active, true);
-      assert.equal(okSub.consentStatus, "double_opt_in");
-      assert.equal(okSub.confirmTokenHash, null);
+        // 2. Duplicate reuse -> 400
+        const rDup = await callConfirm(tok1.rawToken, 2);
+        assert.equal(rDup.status, 400);
 
-      // 2. Duplicate reuse -> 400
-      const rDup = await callConfirm(tok1.rawToken, 2);
-      assert.equal(rDup.status, 400);
+        // 3. Expired token -> 400
+        const tokExp = createConfirmationToken();
+        await Subscriber.create({
+          email: "confirm-exp@example.com",
+          active: false,
+          status: "pending",
+          consentStatus: "none",
+          confirmTokenHash: tokExp.tokenHash,
+          confirmTokenExpiresAt: new Date(Date.now() - 60_000),
+        });
+        const rExp = await callConfirm(tokExp.rawToken, 3);
+        assert.equal(rExp.status, 400);
 
-      // 3. Expired token -> 400
-      const tokExp = createConfirmationToken();
-      await Subscriber.create({
-        email: "confirm-exp@example.com",
-        active: false,
-        status: "pending",
-        consentStatus: "none",
-        confirmTokenHash: tokExp.tokenHash,
-        confirmTokenExpiresAt: new Date(Date.now() - 60_000),
-      });
-      const rExp = await callConfirm(tokExp.rawToken, 3);
-      assert.equal(rExp.status, 400);
-
-      // 4. Obsolete token after resend -> 400, new token -> 200
-      const tokOld = createConfirmationToken();
-      await Subscriber.create({
-        email: "confirm-resend@example.com",
-        active: false,
-        status: "pending",
-        consentStatus: "none",
-        confirmTokenHash: tokOld.tokenHash,
-        confirmTokenExpiresAt: tokOld.expiresAt,
-      });
-      let sentNewRaw = "";
-      await requestNewsletterConfirmation({
-        email: "confirm-resend@example.com",
-        source: "test",
-        consentSource: "test",
-        evidenceTag: "resend_test",
-        transport: {
-          async sendConfirmation({ text }) {
-            const m = text.match(/token=([A-Za-z0-9\-_]+)/);
-            if (m) sentNewRaw = decodeURIComponent(m[1]);
-            return { ok: true };
+        // 4. Obsolete token after resend -> 400, new token -> 200
+        const tokOld = createConfirmationToken();
+        await Subscriber.create({
+          email: "confirm-resend@example.com",
+          active: false,
+          status: "pending",
+          consentStatus: "none",
+          confirmTokenHash: tokOld.tokenHash,
+          confirmTokenExpiresAt: tokOld.expiresAt,
+        });
+        let sentNewRaw = "";
+        await requestNewsletterConfirmation({
+          email: "confirm-resend@example.com",
+          source: "test",
+          consentSource: "test",
+          evidenceTag: "resend_test",
+          transport: {
+            async sendConfirmation({ text }) {
+              const m = text.match(/token=([A-Za-z0-9\-_]+)/);
+              if (m) sentNewRaw = decodeURIComponent(m[1]);
+              return { ok: true };
+            },
           },
-        },
-      });
-      assert.ok(sentNewRaw);
-      const rOld = await callConfirm(tokOld.rawToken, 4);
-      assert.equal(rOld.status, 400);
-      const rNew = await callConfirm(sentNewRaw, 5);
-      assert.equal(rNew.status, 200);
+        });
+        assert.ok(sentNewRaw);
+        const rOld = await callConfirm(tokOld.rawToken, 4);
+        assert.equal(rOld.status, 400);
+        const rNew = await callConfirm(sentNewRaw, 5);
+        assert.equal(rNew.status, 200);
 
-      // 5. Legacy review repair -> 200 and clears ONLY legacy_import_review
-      const tokLeg = createConfirmationToken();
-      await Subscriber.create({
-        email: "confirm-legacy@example.com",
-        active: false,
-        status: "pending",
-        consentStatus: "legacy_unverified",
-        suppressionReason: "legacy_import_review",
-        confirmTokenHash: tokLeg.tokenHash,
-        confirmTokenExpiresAt: tokLeg.expiresAt,
-      });
-      const rLeg = await callConfirm(tokLeg.rawToken, 6);
-      assert.equal(rLeg.status, 200);
-      const legSub = (await Subscriber.findOne({ email: "confirm-legacy@example.com" }).lean()) as {
-        status: string;
-        suppressionReason: string;
-      };
-      assert.equal(legSub.status, "confirmed");
-      assert.equal(legSub.suppressionReason, "");
+        // 5. Legacy review repair -> 200 and clears ONLY legacy_import_review
+        const tokLeg = createConfirmationToken();
+        await Subscriber.create({
+          email: "confirm-legacy@example.com",
+          active: false,
+          status: "pending",
+          consentStatus: "legacy_unverified",
+          suppressionReason: "legacy_import_review",
+          confirmTokenHash: tokLeg.tokenHash,
+          confirmTokenExpiresAt: tokLeg.expiresAt,
+        });
+        const rLeg = await callConfirm(tokLeg.rawToken, 6);
+        assert.equal(rLeg.status, 200);
+        const legSub = (await Subscriber.findOne({ email: "confirm-legacy@example.com" }).lean()) as {
+          status: string;
+          suppressionReason: string;
+        };
+        assert.equal(legSub.status, "confirmed");
+        assert.equal(legSub.suppressionReason, "");
 
-      // 6. Unsubscribed record with stale token -> 400, remains unsubscribed
-      const tokUnsub = createConfirmationToken();
-      await Subscriber.create({
-        email: "confirm-unsub@example.com",
-        active: false,
-        status: "unsubscribed",
-        consentStatus: "double_opt_in",
-        suppressionReason: "user_unsubscribed",
-        confirmTokenHash: tokUnsub.tokenHash,
-        confirmTokenExpiresAt: tokUnsub.expiresAt,
-      });
-      const rUnsub = await callConfirm(tokUnsub.rawToken, 7);
-      assert.equal(rUnsub.status, 400);
-      const unsubAfter = (await Subscriber.findOne({ email: "confirm-unsub@example.com" }).lean()) as { status: string };
-      assert.equal(unsubAfter.status, "unsubscribed");
+        // 6. Unsubscribed record with stale token -> 400, remains unsubscribed
+        const tokUnsub = createConfirmationToken();
+        await Subscriber.create({
+          email: "confirm-unsub@example.com",
+          active: false,
+          status: "unsubscribed",
+          consentStatus: "double_opt_in",
+          suppressionReason: "user_unsubscribed",
+          confirmTokenHash: tokUnsub.tokenHash,
+          confirmTokenExpiresAt: tokUnsub.expiresAt,
+        });
+        const rUnsub = await callConfirm(tokUnsub.rawToken, 7);
+        assert.equal(rUnsub.status, 400);
+        const unsubAfter = (await Subscriber.findOne({ email: "confirm-unsub@example.com" }).lean()) as { status: string };
+        assert.equal(unsubAfter.status, "unsubscribed");
 
-      // 7. Suppressed (complaint) record -> 400, suppression preserved
-      const tokComp = createConfirmationToken();
-      await Subscriber.create({
-        email: "confirm-comp@example.com",
-        active: false,
-        status: "complained",
-        consentStatus: "double_opt_in",
-        suppressionReason: "complaint",
-        confirmTokenHash: tokComp.tokenHash,
-        confirmTokenExpiresAt: tokComp.expiresAt,
-      });
-      const rComp = await callConfirm(tokComp.rawToken, 8);
-      assert.equal(rComp.status, 400);
-      const compAfter = (await Subscriber.findOne({ email: "confirm-comp@example.com" }).lean()) as {
-        status: string;
-        suppressionReason: string;
-      };
-      assert.equal(compAfter.status, "complained");
-      assert.equal(compAfter.suppressionReason, "complaint");
+        // 7. Suppressed (complaint) record -> 400, suppression preserved
+        const tokComp = createConfirmationToken();
+        await Subscriber.create({
+          email: "confirm-comp@example.com",
+          active: false,
+          status: "complained",
+          consentStatus: "double_opt_in",
+          suppressionReason: "complaint",
+          confirmTokenHash: tokComp.tokenHash,
+          confirmTokenExpiresAt: tokComp.expiresAt,
+        });
+        const rComp = await callConfirm(tokComp.rawToken, 8);
+        assert.equal(rComp.status, 400);
+        const compAfter = (await Subscriber.findOne({ email: "confirm-comp@example.com" }).lean()) as {
+          status: string;
+          suppressionReason: string;
+        };
+        assert.equal(compAfter.status, "complained");
+        assert.equal(compAfter.suppressionReason, "complaint");
 
-      // 8. Guarded renewal never overwrites unsubscribed record when resubscribe flag is false
-      const renewBlocked = await requestNewsletterConfirmation({
-        email: "confirm-unsub@example.com",
-        source: "homepage",
-        consentSource: "homepage",
-        evidenceTag: "web_form",
-        allowResubscribeFromUnsubscribed: false,
+        // 8. Guarded renewal never overwrites unsubscribed record when resubscribe flag is false
+        const renewBlocked = await requestNewsletterConfirmation({
+          email: "confirm-unsub@example.com",
+          source: "homepage",
+          consentSource: "homepage",
+          evidenceTag: "web_form",
+          allowResubscribeFromUnsubscribed: false,
+          transport: null,
+        });
+        assert.equal(renewBlocked.requested, false);
+        assert.equal(renewBlocked.reason, "unsubscribed_requires_explicit");
       });
-      assert.equal(renewBlocked.requested, false);
-      assert.equal(renewBlocked.reason, "unsubscribed_requires_explicit");
-    });
+
+      await test("Mongo: legacy confirmed records require a fresh link and active subscribers stay unchanged", async () => {
+        const email = "confirmed-legacy@example.com";
+        await Subscriber.create({
+          email, status: "confirmed", active: true, consentStatus: "explicit",
+          suppressionReason: "legacy_import_review", topics: ["research"],
+        });
+        let token = "";
+        const input = {
+          email, source: "test", consentSource: "test", evidenceTag: "fresh",
+          transport: {
+            async sendConfirmation({ text }: { text: string }) {
+              token = text.match(/token=([A-Za-z0-9_-]+)/)?.[1] ?? "";
+              return { ok: true };
+            },
+          },
+        };
+        const requested = await requestNewsletterConfirmation(input);
+        assert.equal(requested.sent, true);
+        assert.ok(token);
+        const waiting = await Subscriber.findOne({ email });
+        assert.equal(waiting.status, "pending");
+        assert.equal(waiting.active, false);
+        assert.equal(waiting.suppressionReason, "legacy_import_review");
+        const { POST } = await import("../app/api/subscribe/confirm/route");
+        const res = await POST(new Request("http://localhost/api/subscribe/confirm", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token }),
+        }));
+        assert.equal(res.status, 200);
+        const confirmed = await Subscriber.findOne({ email });
+        assert.equal(confirmed.suppressionReason, "");
+        assert.deepEqual([...confirmed.topics], ["research"]);
+        assert.equal((await requestNewsletterConfirmation(input)).reason, "already_confirmed");
+      });
+
+      await test("Mongo: overlapping requests dispatch once and stale resubscribe requests stop", async () => {
+        const email = "simultaneous@example.com";
+        let sends = 0;
+        const input = {
+          email, source: "test", consentSource: "test", evidenceTag: "simultaneous",
+          transport: { async sendConfirmation() { sends++; return { ok: true }; } },
+        };
+        await Subscriber.create({ email, active: false, status: "pending" });
+        const results = await Promise.all(Array.from({ length: 4 }, () => requestNewsletterConfirmation(input)));
+        assert.equal(sends, 1);
+        assert.equal(results.filter((x) => x.sent).length, 1);
+        assert.equal((await requestNewsletterConfirmation(input)).reason, "recent_request");
+        const current = await Subscriber.findOne({ email });
+        const newer = new Date(current.updatedAt.getTime() + 1000);
+        await Subscriber.collection.updateOne({ email }, { $set: {
+          status: "unsubscribed", active: false, updatedAt: newer, unsubscribedAt: newer,
+          confirmTokenHash: null, confirmTokenExpiresAt: null,
+        } });
+        const stale = await requestNewsletterConfirmation({
+          ...input, allowResubscribeFromUnsubscribed: true, expectedUpdatedAt: current.updatedAt,
+        });
+        assert.equal(stale.reason, "state_changed");
+        assert.equal(sends, 1);
+        assert.equal((await Subscriber.findOne({ email })).status, "unsubscribed");
+      });
+
+    } finally {
+      if (priorConfirmFlag === undefined) delete process.env.NEWSLETTER_CONFIRM_EMAIL_ENABLED;
+      else process.env.NEWSLETTER_CONFIRM_EMAIL_ENABLED = priorConfirmFlag;
+      if (priorDeployment === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = priorDeployment;
+    }
 
     // -------------------------------------------------------------------------
     // TEST 10: Legacy quota reconciliation upgrade compatibility (EXACT fixture)

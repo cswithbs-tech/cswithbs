@@ -75,7 +75,7 @@ const mongoRateLimitStore: SharedRateLimitStore = {
           $inc: { count: 1 },
           $setOnInsert: { expiresAt },
         },
-        { upsert: true, new: true },
+        { upsert: true, returnDocument: "after" },
       )
         .select("count")
         .lean();
@@ -87,7 +87,7 @@ const mongoRateLimitStore: SharedRateLimitStore = {
         const retried = await RateLimit.findOneAndUpdate(
           { key: bucketKey },
           { $inc: { count: 1 } },
-          { new: true },
+          { returnDocument: "after" },
         )
           .select("count")
           .lean();

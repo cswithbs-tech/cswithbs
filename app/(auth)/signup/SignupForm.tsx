@@ -47,20 +47,14 @@ export function SignupForm({ registrationEnabled }: SignupFormProps) {
         const confStatus = regData.newsletterConfirmationStatus || "not_requested";
         let redirectAfterLogin = "/";
         if (newsletterOptIn) {
-          if (confStatus === "sent") {
-            setNewsletterNote(
-              "Account created! Check your inbox for your optional newsletter confirmation link.",
-            );
-          } else if (confStatus === "already_confirmed") {
-            setNewsletterNote("Account created!");
-          } else if (confStatus === "disabled" || confStatus === "preview" || confStatus === "no_provider" || confStatus === "provider_error") {
+          if (confStatus === "provider_error") {
             setNewsletterNote(
               "Account created! We couldn't send the optional newsletter confirmation email right now — you can retry anytime in your profile.",
             );
             redirectAfterLogin = "/profile";
           } else {
             setNewsletterNote(
-              "Account created! You can review your newsletter preferences anytime in your profile.",
+              "Account created! If confirmation is needed, check your inbox or visit your profile.",
             );
           }
         }

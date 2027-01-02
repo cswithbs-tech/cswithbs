@@ -231,7 +231,7 @@ export async function POST(req: Request) {
     const requestedTopics = sanitizeTopics(body?.topics);
     const topics =
       requestedTopics.length > 0 ? requestedTopics : [...DEFAULT_SUBSCRIBER_TOPICS];
-    const wantsResubscribe = body?.resubscribe === true;
+    const wantsResubscribe = action === "send_confirmation" && body?.resubscribe === true;
 
     // Never override hard bounces, complaints, or administrative suppression
     if (existing) {
@@ -258,12 +258,18 @@ export async function POST(req: Request) {
     // MUST send a double opt-in confirmation link (server-enforced regardless of client flags!)
     const isExistingUnsubscribed =
       Boolean(existing) && String(existing?.status || "").toLowerCase() === "unsubscribed";
+    if (isExistingUnsubscribed && !wantsResubscribe) {
+      return NextResponse.json(
+        { error: "Please choose Resubscribe in your newsletter preferences." },
+        { status: 409 },
+      );
+    }
     if (
       !emailVerified ||
       action === "send_confirmation" ||
       action === "resend_confirmation" ||
       wantsResubscribe ||
-      isExistingUnsubscribed
+      (existing?.status === "pending" && existing.unsubscribedAt)
     ) {
       const rl = await checkSharedRateLimit(`nl-member-confirm:${String(u._id)}`, 5, 15 * 60 * 1000);
       if (!rl.allowed) {
@@ -278,10 +284,24 @@ export async function POST(req: Request) {
         source: "authenticated_member",
         consentSource: action === "resend_confirmation" ? "profile_resend" : "authenticated_prompt",
         evidenceTag: `member_confirm_request:${action}`,
-        topics,
-        allowResubscribeFromUnsubscribed: wantsResubscribe || isExistingUnsubscribed,
+        topics: requestedTopics.length ? requestedTopics : undefined,
+        expectedUpdatedAt: existing?.updatedAt ?? null,
+        allowResubscribeFromUnsubscribed: wantsResubscribe && isExistingUnsubscribed,
       });
 
+      if (confirmResult.reason === "recent_request") {
+        return NextResponse.json(
+          { error: "Please wait 30 seconds before requesting another confirmation link." },
+          { status: 429 },
+        );
+      }
+      if (confirmResult.reason === "state_changed" ||
+          confirmResult.reason === "unsubscribed_requires_explicit") {
+        return NextResponse.json(
+          { error: "Your newsletter preferences changed. Please refresh before trying again." },
+          { status: 409 },
+        );
+      }
       if (confirmResult.reason === "blocked_suppression") {
         return NextResponse.json(
           { error: "This email address is currently suppressed." },
@@ -329,6 +349,7 @@ export async function POST(req: Request) {
       const updated = await Subscriber.findOneAndUpdate(
         {
           _id: existing._id,
+          updatedAt: existing.updatedAt ?? null,
           status: { $nin: ["bounced", "complained", "suppressed", "unsubscribed"] },
           suppressionReason: { $nin: ["complaint", "hard_bounce", "admin_suppressed"] },
           bounceType: { $ne: "hard" },

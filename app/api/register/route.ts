@@ -79,7 +79,6 @@ export async function POST(request: Request) {
 
     // Optional unchecked newsletter opt-in sends a single confirmation email via shared service.
     // Never auto-confirmed; account creation succeeds independently of email delivery.
-    let newsletterPending = false;
     let newsletterConfirmationStatus: string = "not_requested";
     if (newsletterOptIn) {
       try {
@@ -91,8 +90,9 @@ export async function POST(request: Request) {
           topics: [...DEFAULT_SUBSCRIBER_TOPICS],
           allowResubscribeFromUnsubscribed: false,
         });
-        newsletterPending = confirmResult.pending;
-        newsletterConfirmationStatus = confirmResult.reason;
+        // Only distinguish delivery failures. Never return an address's consent history.
+        newsletterConfirmationStatus = ["disabled", "preview", "no_provider", "provider_error"]
+          .includes(confirmResult.reason) ? "provider_error" : "requested";
       } catch {
         newsletterConfirmationStatus = "provider_error";
         console.error("Optional newsletter confirmation request failed");
@@ -114,7 +114,6 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         message: "User created successfully",
-        newsletterPending,
         newsletterConfirmationStatus,
       },
       { status: 201 },
