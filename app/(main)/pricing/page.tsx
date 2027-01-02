@@ -11,11 +11,20 @@ import { PricingClient } from "./PricingClient";
 
 export const revalidate = 60;
 
-export const metadata: Metadata = {
-  title: "CSwithBS PRO | Lifetime Access",
-  description:
-    "Upgrade to CSwithBS Lifetime PRO for permanent access to premium notes, exam solutions, and downloadable revision PDFs.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getSiteSettings();
+  const rawConfig = parseProPaymentConfig(settings);
+  const paymentsEnabled = rawConfig.paymentsEnabled === true;
+  return {
+    title: "CSwithBS PRO | Lifetime Access",
+    description:
+      "Upgrade to CSwithBS Lifetime PRO for permanent access to premium notes, exam solutions, and downloadable revision PDFs.",
+    robots: {
+      index: paymentsEnabled,
+      follow: true,
+    },
+  };
+}
 
 export default async function PricingPage() {
   const settings = await getSiteSettings();

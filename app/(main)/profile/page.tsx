@@ -8,6 +8,7 @@ import { Container } from "../../components/ui/Container";
 import GlobalLoading from "@/app/loading";
 import { useToast } from "@/app/context/ToastContext";
 import { hasActiveProAccess } from "@/lib/pro-settings";
+import { NewsletterPreferencesCard } from "../../components/profile/NewsletterPreferencesCard";
 import { BookOpen, Settings, LogOut, CheckCircle2, Crown, PenTool, Star, Camera, Info, UserCog, Edit3, BarChart } from "lucide-react";
 
 export default function ProfilePage() {
@@ -600,6 +601,9 @@ export default function ProfilePage() {
                             </Button>
                         </div>
                     </form>
+
+                    {/* Newsletter Preferences Section */}
+                    <NewsletterPreferencesCard />
 
                     {/* Security Section */}
                     <div className="pt-8 border-t border-white/5 light:border-border">

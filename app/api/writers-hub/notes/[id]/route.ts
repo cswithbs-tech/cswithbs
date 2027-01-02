@@ -6,7 +6,7 @@ import Subject from '@/models/Subject';
 import Notification from '@/models/Notification';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
-import { revalidatePath } from 'next/cache';
+import { revalidateCourseCaches } from '@/lib/cache-invalidation';
 import { pickAllowedFields } from '@/lib/security';
 
 // GET single note (staff or author only; public readers use /courses & /api/courses/lesson-access)
@@ -136,17 +136,22 @@ export async function PATCH(
             }
         }
 
-        revalidatePath('/writers-hub/notes');
-        revalidatePath('/courses');
-        revalidatePath('/courses/all');
-        revalidatePath('/');
-        if (finalNote?.subject) {
-            const subj = await Subject.findById(finalNote.subject).select('slug').lean();
-            if (subj?.slug) {
-                revalidatePath(`/courses/${subj.slug}`, 'layout');
-                revalidatePath(`/courses/${subj.slug}/${finalNote.slug}`);
-            }
-        }
+        const [oldSubj, newSubj] = await Promise.all([
+            note.subject ? Subject.findById(note.subject).select('slug').lean() : null,
+            finalNote?.subject && String(finalNote.subject) !== String(note.subject)
+                ? Subject.findById(finalNote.subject).select('slug').lean()
+                : null,
+        ]);
+        const oldSubjSlug = (oldSubj as { slug?: string } | null)?.slug;
+        const newSubjSlug = (newSubj as { slug?: string } | null)?.slug ?? oldSubjSlug;
+
+        revalidateCourseCaches({
+            subjectSlugs: [oldSubjSlug, newSubjSlug],
+            lessonPairs: [
+                { subjectSlug: oldSubjSlug, noteSlug: note.slug },
+                { subjectSlug: newSubjSlug, noteSlug: finalNote?.slug },
+            ],
+        });
         return NextResponse.json(finalNote);
     } catch (error) {
         console.error('PATCH /api/writers-hub/notes/[id] failed:', error);
@@ -182,17 +187,15 @@ export async function DELETE(
 
         await Note.findByIdAndDelete(id);
 
-        revalidatePath('/writers-hub/notes');
-        revalidatePath('/courses');
-        revalidatePath('/courses/all');
-        revalidatePath('/');
-        if (note.subject) {
-            const subj = await Subject.findById(note.subject).select('slug').lean();
-            if (subj?.slug) {
-                revalidatePath(`/courses/${subj.slug}`, 'layout');
-                revalidatePath(`/courses/${subj.slug}/${note.slug}`);
-            }
-        }
+        const deletedSubj = note.subject
+            ? await Subject.findById(note.subject).select('slug').lean()
+            : null;
+        const deletedSubjSlug = (deletedSubj as { slug?: string } | null)?.slug;
+
+        revalidateCourseCaches({
+            subjectSlugs: [deletedSubjSlug],
+            lessonPairs: [{ subjectSlug: deletedSubjSlug, noteSlug: note.slug }],
+        });
         return NextResponse.json({ message: 'Note deleted' });
     } catch (error) {
         console.error('DELETE /api/writers-hub/notes/[id] failed:', error);

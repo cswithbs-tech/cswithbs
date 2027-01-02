@@ -4,7 +4,7 @@ import Subject from '@/models/Subject';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import Notification from '@/models/Notification';
-import { revalidatePath } from 'next/cache';
+import { revalidateCourseCaches } from '@/lib/cache-invalidation';
 import { pickAllowedFields } from '@/lib/security';
 
 // GET - list subjects (staff see all; public callers see published only)
@@ -72,9 +72,7 @@ export async function POST(request: Request) {
             }
         }
 
-        revalidatePath('/courses');
-        revalidatePath('/courses/all');
-        revalidatePath('/');
+        revalidateCourseCaches({ subjectSlugs: [subject.slug] });
         return NextResponse.json({ ...subject.toObject(), _id: subject._id.toString() }, { status: 201 });
     } catch (error: any) {
         if (error.code === 11000) {

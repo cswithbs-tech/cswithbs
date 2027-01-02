@@ -23,6 +23,10 @@ const NewsletterQuotaBucketSchema = new Schema(
       default: 0,
       min: 0,
     },
+    appliedSettlementIds: {
+      type: [String],
+      default: () => [],
+    },
     updatedAt: {
       type: Date,
       default: () => new Date(),

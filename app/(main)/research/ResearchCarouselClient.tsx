@@ -5,7 +5,31 @@ import Link from "next/link";
 import Image from "next/image";
 import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 
-const SLIDES = [
+interface ResearchFeature {
+  label: string;
+  desc: string;
+}
+
+interface ResearchSlide {
+  id: number;
+  tag: string;
+  title: string;
+  subtitle: string;
+  cta: string;
+  href: string;
+  image?: string;
+  mobileImage?: string;
+  hideText?: boolean;
+  features?: ResearchFeature[];
+  technologies?: string[];
+  gradient: string;
+  orb1: string;
+  orb2: string;
+  accentColor: string;
+  badgeColor: string;
+}
+
+const SLIDES: ResearchSlide[] = [
   {
     id: 1,
     tag: "Optimization",
@@ -66,7 +90,7 @@ const SLIDES = [
 
 export function ResearchCarouselClient() {
   const [current, setCurrent] = useState(0);
-  const [isAnimating, setIsAnimating] = useState(false);
+  const [isAnimating] = useState(false);
 
   const goTo = useCallback(
     (index: number) => {
@@ -110,7 +134,7 @@ export function ResearchCarouselClient() {
                 />
                 
                 <Image
-                  src={(slide as any).mobileImage || slide.image}
+                  src={slide.mobileImage || slide.image}
                   alt={slide.title}
                   width={1000}
                   height={1500}
@@ -121,7 +145,6 @@ export function ResearchCarouselClient() {
                   sizes="100vw"
                 />
 
-                {/* @ts-ignore */}
                 {!slide.hideText && (
                   <div
                     className="absolute inset-y-0 left-0 pointer-events-none hidden md:block"
@@ -132,7 +155,6 @@ export function ResearchCarouselClient() {
             );
 
             return slide.href ? (
-              // @ts-ignore
               <Link href={slide.href} className={`block w-full h-full relative z-0 ${slide.hideText ? 'cursor-pointer' : ''}`}>
                 {ImageContent}
               </Link>
@@ -159,7 +181,6 @@ export function ResearchCarouselClient() {
         )}
       </div>
       {/* Content */}
-      {/* @ts-ignore */}
       {!slide.hideText && (
         <div className="absolute inset-0 z-10 hidden md:flex flex-col justify-center px-10 md:px-12 py-14">
           {/* Strictly lock to 28% width so we don't overlap R_Carousel_2's diagrams */}
@@ -186,10 +207,8 @@ export function ResearchCarouselClient() {
             </p>
 
             {/* Features (Optional) */}
-            {/* @ts-ignore */}
             {slide.features && (
               <div className="flex flex-col gap-4 mb-6 border-t border-white/10 pt-6">
-                {/* @ts-ignore */}
                 {slide.features.map((feat, idx) => (
                   <div key={idx}>
                     <div style={{ color: slide.accentColor }} className="font-bold text-sm mb-1">{feat.label}</div>
@@ -200,10 +219,8 @@ export function ResearchCarouselClient() {
             )}
             
             {/* Technologies (Optional) */}
-            {/* @ts-ignore */}
             {slide.technologies && (
               <div className="flex flex-wrap items-center gap-2 mb-8">
-                {/* @ts-ignore */}
                 {slide.technologies.map((tech, idx) => (
                   <div key={idx} className="px-3 py-1 rounded border border-white/10 bg-white/5 text-xs text-white/70 font-medium whitespace-nowrap">
                     {tech}

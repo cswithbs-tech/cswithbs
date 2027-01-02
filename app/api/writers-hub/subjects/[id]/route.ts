@@ -5,7 +5,7 @@ import Subject from '@/models/Subject';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import { pickAllowedFields } from '@/lib/security';
-import { revalidatePath } from 'next/cache';
+import { revalidateCourseCaches } from '@/lib/cache-invalidation';
 import Chapter from '@/models/Chapter';
 import Note from '@/models/Note';
 
@@ -49,13 +49,9 @@ export async function PATCH(
         const subject = await Subject.findByIdAndUpdate(id, body, { new: true }).lean();
         if (!subject) return NextResponse.json({ error: 'Subject not found' }, { status: 404 });
 
-        revalidatePath('/courses');
-        revalidatePath('/courses/all');
-        if (existingSubject.slug && existingSubject.slug !== subject.slug) {
-            revalidatePath(`/courses/${existingSubject.slug}`, 'layout');
-        }
-        revalidatePath(`/courses/${subject.slug}`, 'layout');
-        revalidatePath('/');
+        revalidateCourseCaches({
+            subjectSlugs: [existingSubject.slug, subject.slug],
+        });
 
         return NextResponse.json({ ...subject, _id: subject._id.toString() });
     } catch (error: any) {
@@ -103,10 +99,9 @@ export async function DELETE(
 
         const deleted = await Subject.findByIdAndDelete(id).lean();
         if (deleted) {
-            revalidatePath('/courses');
-            revalidatePath('/courses/all');
-            revalidatePath(`/courses/${(deleted as any).slug}`, 'layout');
-            revalidatePath('/');
+            revalidateCourseCaches({
+                subjectSlugs: [(deleted as { slug?: string }).slug],
+            });
         }
 
         return NextResponse.json({ message: 'Subject deleted' });

@@ -6,6 +6,8 @@ import NewsletterOperation from "../models/NewsletterOperation";
 import NewsletterQuotaBucket from "../models/NewsletterQuotaBucket";
 import EmailWebhookEvent from "../models/EmailWebhookEvent";
 import Subscriber from "../models/Subscriber";
+import Post from "../models/Post";
+import Note from "../models/Note";
 import User from "../models/User";
 import {
   approveNewsletterCampaign,
@@ -819,14 +821,16 @@ async function main() {
       assert.equal(qAfterTestCatchup.safeCapacity, 75);
       assert.equal(qAfterTestCatchup.reservedToday, 2);
 
-      // Simulate interrupted settlement crash: reconcile ID recorded but bucketSettledDayCount behind by 1
+      // Simulate interrupted settlement crash: reconcile ID recorded but bucket decrement never applied
+      const mixedTestOp = await NewsletterOperation.findOne({ operationId: "op_mixed_test_1" }).select("_id").lean();
+      const mixedTestSettleKey = `${String((mixedTestOp as { _id: unknown })._id)}:mix_test_id_1`;
       await NewsletterQuotaBucket.updateOne(
         { key: "day:2026-12-30" },
-        { $set: { reservedCount: 3 } },
+        { $set: { reservedCount: 3 }, $pull: { appliedSettlementIds: mixedTestSettleKey } },
       );
       await NewsletterOperation.updateOne(
         { operationId: "op_mixed_test_1" },
-        { $set: { bucketSettledDayCount: 0 } },
+        { $set: { bucketSettledDayCount: 0, bucketSettledDayIds: [] } },
       );
       const recovered = await reconcileAcceptedReservations(
         {
@@ -878,6 +882,161 @@ async function main() {
       assert.equal(qNextMonth.reservedThisMonth, 0);
       assert.equal(qNextMonth.safeCapacity, 80);
       assert.equal(subs.length, 3);
+    });
+
+    // -------------------------------------------------------------------------
+    // TEST 7: Heavy concurrent reconciliation interleaving (5 parallel readers!)
+    // Guarantees zero lost decrements, zero double decrements, and consistent capacity.
+    // -------------------------------------------------------------------------
+    await test("Mongo: 5 concurrent quota summaries agree with zero lost or double decrements", async () => {
+      await Promise.all([
+        NewsletterQuotaBucket.deleteMany({}),
+        NewsletterOperation.deleteMany({}),
+      ]);
+
+      const now = new Date("2026-12-31T12:00:00.000Z");
+      const dayKey = "day:2026-12-31";
+      const monthKey = "month:2026-12";
+      const ids = Array.from({ length: 24 }, (_, i) => `pid_race_${i + 1}`);
+
+      await NewsletterQuotaBucket.insertMany([
+        { key: dayKey, reservedCount: 24 },
+        { key: monthKey, reservedCount: 24 },
+      ]);
+      const campDoc = await Newsletter.create({ subject: "Concurrent Race Test", content: "<p>Hi</p>" });
+      await NewsletterOperation.create({
+        campaignId: campDoc._id,
+        operationId: "op_race_24",
+        mode: "broadcast",
+        reservedCount: 24,
+        acceptedProviderIds: ids,
+        reservationDayKey: dayKey,
+        reservationMonthKey: monthKey,
+        reservationDateKey: "2026-12-31",
+        reservationState: "accepted_held",
+        status: "completed",
+      });
+
+      const fetcher = async (ts: Date) => ({
+        ok: true as const,
+        sentToday: 24,
+        receivedToday: 0,
+        sentThisMonth: 24,
+        sentTodayIds: ids,
+        sentThisMonthIds: ids,
+        fetchedAt: ts.toISOString(),
+        recentActivity: [],
+      });
+
+      const results = await Promise.all(
+        Array.from({ length: 5 }, () => getNewsletterQuotaSummary({ now, quotaFetcher: fetcher })),
+      );
+      for (const r of results) {
+        assert.equal(r.reservedToday, 0, "all 5 concurrent readers must see 0 reservedToday");
+        assert.equal(r.reservedThisMonth, 0, "all 5 concurrent readers must see 0 reservedThisMonth");
+        assert.equal(r.safeCapacity, 56, "100 - 20 - 24 = 56");
+      }
+
+      const opAfter = await NewsletterOperation.findOne({ operationId: "op_race_24" }).lean();
+      assert.equal((opAfter as { reservationState?: string } | null)?.reservationState, "released");
+      assert.equal((opAfter as { bucketSettledDayCount?: number } | null)?.bucketSettledDayCount, 24);
+      assert.equal((opAfter as { bucketSettledMonthCount?: number } | null)?.bucketSettledMonthCount, 24);
+
+      const dayBucket = await NewsletterQuotaBucket.findOne({ key: dayKey }).lean();
+      const monthBucket = await NewsletterQuotaBucket.findOne({ key: monthKey }).lean();
+      assert.equal((dayBucket as { reservedCount?: number } | null)?.reservedCount, 0);
+      assert.equal((monthBucket as { reservedCount?: number } | null)?.reservedCount, 0);
+    });
+
+    // -------------------------------------------------------------------------
+    // TEST 8: Counter writes (views/likes) with timestamps:false preserve updatedAt,
+    // while real editorial edits DO advance updatedAt!
+    // -------------------------------------------------------------------------
+    await test("Mongo: view and like increments preserve editorial updatedAt while edits advance it", async () => {
+      const fixedDate = new Date("2025-06-01T00:00:00.000Z");
+      const postAuthorId = new mongoose.Types.ObjectId();
+      const subjectId = new mongoose.Types.ObjectId();
+
+      const post = await Post.create({
+        title: "Timestamp Test Post",
+        slug: `ts-test-post-${Date.now()}`,
+        content: "<p>Original body</p>",
+        excerpt: "Original excerpt",
+        category: new mongoose.Types.ObjectId(),
+        image: "/images/placeholder.png",
+        readTime: "1 min read",
+        author: postAuthorId,
+        status: "published",
+        views: 10,
+        likes: 2,
+      });
+      await Post.collection.updateOne(
+        { _id: post._id },
+        { $set: { createdAt: fixedDate, updatedAt: fixedDate } },
+      );
+
+      // View increment with timestamps: false
+      await Post.findOneAndUpdate(
+        { _id: post._id },
+        { $inc: { views: 1 } },
+        { returnDocument: "after", timestamps: false },
+      );
+      // Like increment with timestamps: false
+      await Post.findByIdAndUpdate(
+        post._id,
+        { $inc: { likes: 1 } },
+        { returnDocument: "after", timestamps: false },
+      );
+
+      const postAfterCounters = (await Post.findById(post._id).select("views likes updatedAt").lean()) as {
+        views: number;
+        likes: number;
+        updatedAt: Date;
+      };
+      assert.equal(postAfterCounters.views, 11);
+      assert.equal(postAfterCounters.likes, 3);
+      assert.equal(postAfterCounters.updatedAt.toISOString(), fixedDate.toISOString());
+
+      // Editorial edit MUST advance updatedAt
+      const editedPost = (await Post.findByIdAndUpdate(
+        post._id,
+        { $set: { title: "Timestamp Test Post (Edited)" } },
+        { returnDocument: "after" },
+      )
+        .select("updatedAt")
+        .lean()) as { updatedAt: Date };
+      assert.ok(editedPost.updatedAt.getTime() > fixedDate.getTime());
+
+      // Note view increment with timestamps: false
+      const note = await Note.create({
+        title: "Timestamp Test Note",
+        slug: `ts-test-note-${Date.now()}`,
+        excerpt: "Lesson excerpt",
+        content: "<p>Lesson content</p>",
+        readTime: "1 min read",
+        subject: subjectId,
+        author: postAuthorId,
+        status: "published",
+        views: 5,
+      });
+      await Note.collection.updateOne(
+        { _id: note._id },
+        { $set: { createdAt: fixedDate, updatedAt: fixedDate } },
+      );
+      await Note.findOneAndUpdate(
+        { _id: note._id },
+        { $inc: { views: 1 } },
+        { returnDocument: "after", timestamps: false },
+      );
+      const noteAfterView = (await Note.findById(note._id).select("views updatedAt").lean()) as {
+        views: number;
+        updatedAt: Date;
+      };
+      assert.equal(noteAfterView.views, 6);
+      assert.equal(noteAfterView.updatedAt.toISOString(), fixedDate.toISOString());
+
+      await Post.deleteOne({ _id: post._id });
+      await Note.deleteOne({ _id: note._id });
     });
 
     console.log(`\nALL ${passed} DISPOSABLE MONGO EMAIL HUB TESTS PASSED`);

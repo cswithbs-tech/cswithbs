@@ -13,18 +13,42 @@ export function WelcomeModal() {
   const [isOpen, setIsOpen] = useState(false);
 
   useEffect(() => {
-    if (status === "loading") return;
+    const emitPosterState = (state: "checking" | "open" | "closed") => {
+      if (typeof window === "undefined") return;
+      (window as unknown as { __cswithbsPosterState?: string }).__cswithbsPosterState = state;
+      window.dispatchEvent(new CustomEvent("cswithbs:poster-state", { detail: state }));
+    };
+
+    if (status === "loading") {
+      emitPosterState("checking");
+      return;
+    }
+
+    emitPosterState("checking");
+    let cancelled = false;
 
     const checkAndFetchPoster = async () => {
       try {
         const res = await fetch("/api/posters/active");
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (!cancelled) emitPosterState("closed");
+          return;
+        }
 
         const activePoster = await res.json();
-        if (!activePoster) return;
+        if (!activePoster) {
+          if (!cancelled) emitPosterState("closed");
+          return;
+        }
 
-        if (activePoster.targetAudience === "GUESTS" && status === "authenticated") return;
-        if (activePoster.targetAudience === "LOGGED_IN" && status === "unauthenticated") return;
+        if (activePoster.targetAudience === "GUESTS" && status === "authenticated") {
+          if (!cancelled) emitPosterState("closed");
+          return;
+        }
+        if (activePoster.targetAudience === "LOGGED_IN" && status === "unauthenticated") {
+          if (!cancelled) emitPosterState("closed");
+          return;
+        }
 
         const storageKey = `seen_poster_${activePoster._id}`;
         const lastSeen = localStorage.getItem(storageKey);
@@ -33,13 +57,20 @@ export function WelcomeModal() {
           const lastSeenDate = new Date(parseInt(lastSeen));
           const now = new Date();
           const hoursSinceSeen = (now.getTime() - lastSeenDate.getTime()) / (1000 * 60 * 60);
-          if (hoursSinceSeen < 24) return;
+          if (hoursSinceSeen < 24) {
+            if (!cancelled) emitPosterState("closed");
+            return;
+          }
         }
 
-        setPoster(activePoster);
-        setIsOpen(true);
+        if (!cancelled) {
+          setPoster(activePoster);
+          setIsOpen(true);
+          emitPosterState("open");
+        }
       } catch (error) {
         console.error("Failed to fetch active poster:", error);
+        if (!cancelled) emitPosterState("closed");
       }
     };
 
@@ -47,13 +78,20 @@ export function WelcomeModal() {
       checkAndFetchPoster();
     }, 1500);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [status]);
 
   const handleClose = () => {
     setIsOpen(false);
     if (poster) {
       localStorage.setItem(`seen_poster_${poster._id}`, Date.now().toString());
+    }
+    if (typeof window !== "undefined") {
+      (window as unknown as { __cswithbsPosterState?: string }).__cswithbsPosterState = "closed";
+      window.dispatchEvent(new CustomEvent("cswithbs:poster-state", { detail: "closed" }));
     }
   };
 

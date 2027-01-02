@@ -7,7 +7,7 @@ import Notification from '@/models/Notification';
 import User from '@/models/User';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
-import { revalidatePath } from 'next/cache';
+import { revalidateBlogCaches } from '@/lib/cache-invalidation';
 import { pickAllowedFields } from '@/lib/security';
 import { isAdmin, isStaff } from '@/lib/authz';
 import {
@@ -126,10 +126,7 @@ export async function DELETE(
 
         await Post.findByIdAndDelete(id);
         
-        // BUST CACHE
-        revalidatePath("/writers-hub/posts");
-        revalidatePath(`/blog/${post.slug}`);
-        revalidatePath("/");
+        revalidateBlogCaches({ slugs: [post.slug] });
 
         return NextResponse.json({ message: "Post deleted" });
     } catch (error) {
@@ -289,16 +286,7 @@ export async function PATCH(
             }
         }
 
-        // BUST CACHE
-        revalidatePath("/writers-hub/posts");
-        revalidatePath("/blog");
-        if (post.slug && post.slug !== finalPost.slug) {
-            revalidatePath(`/blog/${post.slug}`);
-        }
-        revalidatePath(`/blog/${finalPost.slug}`);
-        revalidatePath("/sitemap.xml");
-        revalidatePath("/feed.xml");
-        revalidatePath("/");
+        revalidateBlogCaches({ slugs: [post.slug, finalPost.slug] });
 
         return NextResponse.json(finalPost);
     } catch (error) {

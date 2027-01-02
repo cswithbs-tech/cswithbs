@@ -38,6 +38,20 @@ const UserSchema = new Schema(
     bookmarks: [{ type: Schema.Types.ObjectId, ref: 'Post' }],
     bookmarkedNotes: [{ type: Schema.Types.ObjectId, ref: 'Note' }],
     likedPosts: [{ type: Schema.Types.ObjectId, ref: 'Post' }],
+    // Server-owned newsletter onboarding & prompt state (NEVER delivery authority; Subscriber is authoritative)
+    newsletterSignupSource: {
+      type: String,
+      enum: ['', 'legacy', 'credentials', 'google', 'github'],
+      default: '',
+    },
+    newsletterOnboardingVersion: { type: Number, default: 0 },
+    newsletterPromptPresentedAt: { type: Date, default: null },
+    newsletterPromptDismissedAt: { type: Date, default: null },
+    newsletterPromptDecision: {
+      type: String,
+      enum: ['', 'presented', 'dismissed', 'subscribed', 'confirmation_requested', 'no_thanks'],
+      default: '',
+    },
   },
   { timestamps: true }
 );

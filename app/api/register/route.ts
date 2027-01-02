@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import dbConnect from "@/lib/db";
 import User from "@/models/User";
-import Subscriber from "@/models/Subscriber";
 import bcrypt from "bcryptjs";
 import Setting from "@/models/Setting";
 import Notification from "@/models/Notification";
 import { getClientIp } from "@/lib/security";
 import { checkSharedRateLimit } from "@/lib/rate-limit";
 import { DEFAULT_SUBSCRIBER_TOPICS } from "@/lib/newsletter-config";
-import { createConfirmationToken } from "@/lib/newsletter-tokens";
+import { requestNewsletterConfirmation } from "@/lib/newsletter-confirmation";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -74,33 +73,29 @@ export async function POST(request: Request) {
       password: hashedPassword,
       roles: ["USER"],
       emailVerified: false,
+      newsletterSignupSource: "credentials",
+      newsletterOnboardingVersion: 1,
     });
 
-    // Optional unchecked newsletter opt-in creates a PENDING record only (never auto-confirmed)
+    // Optional unchecked newsletter opt-in sends a single confirmation email via shared service.
+    // Never auto-confirmed; account creation succeeds independently of email delivery.
+    let newsletterPending = false;
+    let newsletterConfirmationStatus: string = "not_requested";
     if (newsletterOptIn) {
       try {
-        const now = new Date();
-        const { tokenHash, expiresAt } = createConfirmationToken();
-        const existingSub = await Subscriber.findOne({ email }).lean();
-        if (!existingSub) {
-          await Subscriber.create({
-            email,
-            source: "registration",
-            active: false,
-            status: "pending",
-            topics: [...DEFAULT_SUBSCRIBER_TOPICS],
-            consentStatus: "none",
-            consentSource: "registration_checkbox",
-            consentEvidence: `signup_checkbox_checked@${now.toISOString()}`,
-            consentRequestedAt: now,
-            confirmTokenHash: tokenHash,
-            confirmTokenExpiresAt: expiresAt,
-            tokenVersion: 1,
-          });
-        }
-      } catch (subErr) {
-        // Registration must still succeed independently of newsletter record creation
-        console.error("Optional newsletter opt-in record failed:", subErr);
+        const confirmResult = await requestNewsletterConfirmation({
+          email,
+          source: "registration",
+          consentSource: "registration_checkbox",
+          evidenceTag: "signup_checkbox_checked",
+          topics: [...DEFAULT_SUBSCRIBER_TOPICS],
+          allowResubscribeFromUnsubscribed: false,
+        });
+        newsletterPending = confirmResult.pending;
+        newsletterConfirmationStatus = confirmResult.reason;
+      } catch {
+        newsletterConfirmationStatus = "provider_error";
+        console.error("Optional newsletter confirmation request failed");
       }
     }
 
@@ -117,7 +112,11 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json(
-      { message: "User created successfully", newsletterPending: newsletterOptIn },
+      {
+        message: "User created successfully",
+        newsletterPending,
+        newsletterConfirmationStatus,
+      },
       { status: 201 },
     );
   } catch (error) {

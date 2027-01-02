@@ -118,7 +118,7 @@ export async function POST(
           updatedPost = await Post.findOneAndUpdate(
             { _id: id, likes: { $gt: 0 } },
             { $inc: { likes: -1 } },
-            { new: true },
+            { returnDocument: "after", timestamps: false },
           ).select("likes");
         } catch (decErr) {
           // Compensate so guest like record and counter do not drift
@@ -159,7 +159,7 @@ export async function POST(
           updatedPost = await Post.findByIdAndUpdate(
             id,
             { $inc: { likes: 1 } },
-            { new: true },
+            { returnDocument: "after", timestamps: false },
           ).select("likes");
         } catch (incErr) {
           await GuestPostLike.deleteOne({ postId: postObjId, guestIdHash }).catch(() => {});
@@ -210,7 +210,7 @@ export async function POST(
         updatedPost = await Post.findByIdAndUpdate(
           id,
           { $inc: { likes: 1 } },
-          { new: true }
+          { returnDocument: "after", timestamps: false }
         ).select("likes");
       } catch (incErr) {
         await User.findByIdAndUpdate(userId, { $pull: { likedPosts: postObjId } }).catch(() => {});
@@ -239,7 +239,7 @@ export async function POST(
         updatedPost = await Post.findOneAndUpdate(
           { _id: id, likes: { $gt: 0 } },
           { $inc: { likes: -1 } },
-          { new: true }
+          { returnDocument: "after", timestamps: false }
         ).select("likes");
       } catch (decErr) {
         await User.findByIdAndUpdate(userId, { $addToSet: { likedPosts: postObjId } }).catch(() => {});

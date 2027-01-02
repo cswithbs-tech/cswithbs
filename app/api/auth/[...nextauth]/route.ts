@@ -219,6 +219,8 @@ export const authOptions: NextAuthOptions = {
               image: typeof user.image === "string" ? user.image : "",
               roles: ["USER"],
               emailVerified: true,
+              newsletterSignupSource: account.provider,
+              newsletterOnboardingVersion: 1,
             });
 
             try {

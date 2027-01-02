@@ -1,3 +1,5 @@
+const CHART_SKELETON_HEIGHTS = [38, 62, 48, 76, 54, 68, 44];
+
 export default function AdminLoading() {
   return (
     <div className="space-y-6 animate-pulse">
@@ -22,8 +24,8 @@ export default function AdminLoading() {
             <div className="lg:col-span-2 bg-[#0D0D0D] border border-white/5 rounded-xl p-6 h-[400px]">
                <div className="h-6 w-32 bg-zinc-800 rounded mb-8"></div>
                <div className="h-full w-full bg-zinc-900/50 rounded flex items-end justify-between p-4 gap-2">
-                  {[...Array(7)].map((_, i) => (
-                      <div key={i} className="w-full bg-zinc-800 rounded-t" style={{ height: `${Math.random() * 60 + 20}%` }}></div>
+                  {CHART_SKELETON_HEIGHTS.map((height, i) => (
+                      <div key={i} className="w-full bg-zinc-800 rounded-t" style={{ height: `${height}%` }}></div>
                   ))}
                </div>
             </div>

@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import useSWR from "swr";
 import { Bell, Check, ExternalLink, Info, BellRing, BookOpen, X } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import { formatDistanceToNow } from "date-fns";
 
 // Client-safe URL validator (rejects javascript:, data:, vbscript:, //evil.com, /\evil.com)
@@ -43,22 +44,35 @@ interface Notification {
 
 export const NotificationBell = () => {
   const router = useRouter();
+  const { data: session, status } = useSession();
+  const userId = (session?.user as { id?: string } | undefined)?.id || "";
   const [isOpen, setIsOpen] = useState(false);
   const [selectedNotification, setSelectedNotification] = useState<Notification | null>(null);
   const [mounted, setMounted] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setMounted(true);
+    let active = true;
+    queueMicrotask(() => {
+      if (active) setMounted(true);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Fetch user notifications once on mount without continuous background polling
-  const { data, mutate, isLoading } = useSWR("/api/notifications", fetcher, {
-    revalidateOnFocus: false,
-  });
+  // Scope SWR cache key strictly to the signed-in user ID; avoid fetching while signed out
+  const swrKey = status === "authenticated" && userId ? [`/api/notifications`, userId] : null;
+  const { data, mutate, isLoading } = useSWR(
+    swrKey,
+    ([url]) => fetcher(url),
+    {
+      revalidateOnFocus: false,
+    },
+  );
 
-  const notifications: Notification[] = data?.notifications || [];
-  const unreadCount = data?.unreadCount || 0;
+  const notifications: Notification[] = swrKey ? data?.notifications || [] : [];
+  const unreadCount = swrKey ? data?.unreadCount || 0 : 0;
 
   // Handle clicking outside to close
   useEffect(() => {

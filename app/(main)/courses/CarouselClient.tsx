@@ -5,8 +5,33 @@ import Link from "next/link";
 import Image from "next/image";
 import { ChevronLeft, ChevronRight, ArrowRight } from "lucide-react";
 
+interface CarouselFeature {
+  label: string;
+  desc: string;
+}
+
+interface CourseSlide {
+  id: number;
+  tag: string;
+  title: string;
+  subtitle: string;
+  cta: string;
+  href: string;
+  image?: string;
+  mobileImage?: string;
+  hideText?: boolean;
+  desktopHideText?: boolean;
+  features?: CarouselFeature[];
+  technologies?: string[];
+  gradient: string;
+  orb1: string;
+  orb2: string;
+  accentColor: string;
+  badgeColor: string;
+}
+
 // ─── Hardcoded slides — wire to admin panel later ───────────────────────────
-const SLIDES = [
+const SLIDES: CourseSlide[] = [
   {
     id: 1,
     tag: "Data & Storage",
@@ -91,7 +116,7 @@ const SLIDES = [
 
 export function CarouselClient() {
   const [current, setCurrent] = useState(0);
-  const [isAnimating, setIsAnimating] = useState(false);
+  const [isAnimating] = useState(false);
 
   const goTo = useCallback(
     (index: number) => {
@@ -136,7 +161,7 @@ export function CarouselClient() {
                 />
                 
                 <Image
-                  src={(slide as any).mobileImage || slide.image}
+                  src={slide.mobileImage || slide.image}
                   alt={slide.title}
                   fill
                   priority={current === 0}
@@ -150,7 +175,7 @@ export function CarouselClient() {
                 {!slide.hideText && (
                   <>
                     <div 
-                      className={`absolute inset-y-0 left-0 pointer-events-none hidden ${(slide as any).desktopHideText ? '' : 'md:block'}`}
+                      className={`absolute inset-y-0 left-0 pointer-events-none hidden ${slide.desktopHideText ? '' : 'md:block'}`}
                       style={{ width: '45%', background: 'linear-gradient(to right, rgba(3,0,10,0.92) 0%, rgba(3,0,10,0.75) 50%, transparent 100%)' }}
                     />
                     <div 
@@ -191,7 +216,7 @@ export function CarouselClient() {
 
       {/* Content */}
       {!slide.hideText && (
-        <div className={`absolute inset-0 z-10 flex flex-col justify-end md:justify-center px-6 md:px-16 pb-12 md:py-14 ${(slide as any).desktopHideText ? 'md:hidden' : ''}`}>
+        <div className={`absolute inset-0 z-10 flex flex-col justify-end md:justify-center px-6 md:px-16 pb-12 md:py-14 ${slide.desktopHideText ? 'md:hidden' : ''}`}>
           <div className="w-full lg:max-w-3xl">
             {/* Tag badge — styled to match the image's color palette */}
             <div
@@ -217,10 +242,8 @@ export function CarouselClient() {
             </p>
 
             {/* Features Columns (Optional) */}
-            {/* @ts-ignore - Temporary bypass for TS since we added features ad-hoc */}
             {slide.features && (
               <div className="flex items-start gap-4 mb-6 border-t border-white/10 pt-6">
-                {/* @ts-ignore */}
                 {slide.features.map((feat, idx) => (
                   <div key={idx} className="flex-1">
                     <div style={{ color: slide.accentColor }} className="font-bold text-sm mb-1">{feat.label}</div>
@@ -231,10 +254,8 @@ export function CarouselClient() {
             )}
             
             {/* Technologies Pills (Optional) */}
-            {/* @ts-ignore */}
             {slide.technologies && (
               <div className="flex items-center gap-2 mb-8">
-                {/* @ts-ignore */}
                 {slide.technologies.map((tech, idx) => (
                   <div key={idx} className="px-3 py-1 rounded border border-white/10 bg-white/5 text-xs text-white/70 font-medium">
                     {tech}

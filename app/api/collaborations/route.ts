@@ -4,7 +4,7 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import dbConnect from "@/lib/db";
 import Collaboration from "@/models/Collaboration";
 import User from "@/models/User";
-import { revalidatePath } from "next/cache";
+import { revalidateResearchCaches } from "@/lib/cache-invalidation";
 import { isAdmin } from "@/lib/authz";
 
 // GET all collaborations
@@ -83,9 +83,7 @@ export async function POST(req: NextRequest) {
       isFeatured: Boolean(isFeatured),
     });
 
-    revalidatePath("/research");
-    revalidatePath("/research/collaborations");
-    revalidatePath("/");
+    revalidateResearchCaches({ slugs: [newCollaboration.slug] });
     return NextResponse.json(newCollaboration, { status: 201 });
   } catch (error: any) {
     console.error("Error creating collaboration:", error);

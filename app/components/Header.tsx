@@ -51,26 +51,49 @@ export const Header = () => {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Background sync in case profile was updated externally (throttled to once every 5 mins)
+  // Background sync scoped to signed-in account (throttled to once every 5 mins per user)
+  const sessionUserId = (session?.user as { id?: string } | undefined)?.id || "";
+  const sessionUserName = session?.user?.name || "";
+  const sessionUserImage = session?.user?.image || "";
+
   useEffect(() => {
-    if (!session?.user) return;
+    if (!sessionUserId) return;
+    const syncKey = `cswithbs_profile_sync:${sessionUserId}`;
     try {
-      const lastSync = sessionStorage.getItem("cswithbs_profile_sync");
+      const lastSync = sessionStorage.getItem(syncKey);
       if (lastSync && Date.now() - parseInt(lastSync, 10) < 5 * 60 * 1000) {
         return;
       }
-      sessionStorage.setItem("cswithbs_profile_sync", String(Date.now()));
     } catch {}
 
-    fetch("/api/user/profile/me")
+    const controller = new AbortController();
+    let cancelled = false;
+
+    fetch("/api/user/profile/me?scope=header", { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.image && data.image !== session.user?.image) {
-          update({ image: data.image, name: data.name });
+      .then((data: { id?: string; name?: string; image?: string } | null) => {
+        if (cancelled || !data || (data.id && data.id !== sessionUserId)) {
+          return;
+        }
+        try {
+          sessionStorage.setItem(syncKey, String(Date.now()));
+        } catch {}
+
+        const nextName = typeof data.name === "string" ? data.name : "";
+        const nextImage = typeof data.image === "string" ? data.image : "";
+        if (nextName !== sessionUserName || nextImage !== sessionUserImage) {
+          void update({ name: nextName, image: nextImage });
         }
       })
-      .catch(() => {});
-  }, [session?.user?.email]);
+      .catch(() => {
+        // Do not record sync timestamp on failed/aborted request
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [sessionUserId, sessionUserName, sessionUserImage, update]);
 
   // Lock body scroll when menu is open
   useEffect(() => {

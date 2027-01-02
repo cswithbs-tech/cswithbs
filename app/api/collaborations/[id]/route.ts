@@ -6,7 +6,7 @@ import dbConnect from "@/lib/db";
 import Collaboration from "@/models/Collaboration";
 import User from "@/models/User";
 import { pickAllowedFields } from "@/lib/security";
-import { revalidatePath } from "next/cache";
+import { revalidateResearchCaches } from "@/lib/cache-invalidation";
 import { isAdmin } from "@/lib/authz";
 
 export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
@@ -57,13 +57,15 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ id: strin
     if (body.status !== undefined && body.status !== "draft" && body.status !== "published") {
       return NextResponse.json({ error: "Invalid status" }, { status: 400 });
     }
-    const updated = await Collaboration.findByIdAndUpdate(params.id, body, { new: true });
+    const existing = await Collaboration.findById(params.id).select("slug").lean();
+    if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+    const updated = await Collaboration.findByIdAndUpdate(params.id, body, { returnDocument: "after" });
     
     if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
-    revalidatePath("/research");
-    revalidatePath("/research/collaborations");
-    revalidatePath(`/research/collaborations/${updated.slug}`);
-    revalidatePath("/");
+    revalidateResearchCaches({
+      slugs: [(existing as { slug?: string }).slug, updated.slug],
+    });
     return NextResponse.json(updated, { status: 200 });
   } catch (error) {
     return NextResponse.json({ error: "Error updating collaboration" }, { status: 500 });
@@ -89,9 +91,7 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
 
     const deleted = await Collaboration.findByIdAndDelete(params.id);
     if (!deleted) return NextResponse.json({ error: "Not found" }, { status: 404 });
-    revalidatePath("/research");
-    revalidatePath("/research/collaborations");
-    revalidatePath("/");
+    revalidateResearchCaches({ slugs: [deleted.slug] });
     return NextResponse.json({ success: true }, { status: 200 });
   } catch (error) {
     return NextResponse.json({ error: "Error deleting collaboration" }, { status: 500 });

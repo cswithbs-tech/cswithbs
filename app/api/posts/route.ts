@@ -5,7 +5,7 @@ import Notification from '@/models/Notification';
 
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
-import { revalidatePath } from 'next/cache';
+import { revalidateBlogCaches } from '@/lib/cache-invalidation';
 
 export async function POST(request: Request) {
   try {
@@ -123,8 +123,7 @@ export async function POST(request: Request) {
     }
 
     // BUST CACHE
-    revalidatePath("/writers-hub/posts");
-    revalidatePath("/");
+    revalidateBlogCaches({ slugs: [newPost.slug] });
 
     return NextResponse.json(newPost, { status: 201 });
   } catch (error: any) {

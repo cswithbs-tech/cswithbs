@@ -12,6 +12,13 @@ import User from "@/models/User"; // Required for population
 import { JoinCommunityCard } from "@/app/components/blog/JoinCommunityCard";
 import { NewsletterForm } from "@/app/components/NewsletterForm";
 import { escapeRegex } from "@/lib/security";
+import {
+  normalizeBlogSearchParams,
+  resolveBlogCategoryFilterIds,
+  resolveBlogSortSpec,
+  type NormalizedBlogSearchParams,
+  type RawBlogSearchParams,
+} from "@/lib/blog-query";
 
 import { Metadata } from "next";
 
@@ -23,15 +30,7 @@ export const metadata: Metadata = {
 
 export const revalidate = 0; // Dynamic for search
 
-async function getBlogData(searchParams: {
-  q?: string;
-  lang?: string;
-  genre?: string;
-  category?: string;
-  sort?: string;
-  page?: string;
-  author?: string; // Added author param
-}) {
+async function getBlogData(searchParams: NormalizedBlogSearchParams) {
   try {
     await dbConnect();
     const now = new Date();
@@ -43,71 +42,47 @@ async function getBlogData(searchParams: {
     };
 
     const postsPerPage = 12;
-    const rawPage = Number(searchParams.page);
-    const requestedPage =
-      Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+    const requestedPage = searchParams.page;
 
-    // 1. Fetch Categories
-    const allCategories = (await Category.find({})
-      .select("name language genre")
-      .lean()) as unknown as Array<{
-      _id: any;
+    // 1. Fetch Categories + distinct published category IDs in parallel
+    const [allCategoriesRaw, activeCategoryIds] = await Promise.all([
+      Category.find({}).select("name language genre").lean(),
+      Post.distinct("category", publishedFilter),
+    ]);
+    const allCategories = allCategoriesRaw as unknown as Array<{
+      _id: { toString(): string };
       name: string;
       language: string;
       genre: string;
     }>;
-
-    // Get categories that actually have published posts
-    const activeCategoryIds = await Post.distinct("category", publishedFilter);
-    const activeCategoryIdStrings = activeCategoryIds.map((id) =>
-      id.toString(),
-    );
+    const activeCategoryIdSet = new Set(activeCategoryIds.map((id) => id.toString()));
 
     const categoriesForClient = allCategories.map((c) => ({
       _id: c._id.toString(),
       name: c.name,
       language: c.language || "English",
       genre: c.genre || "General",
-      isActive: activeCategoryIdStrings.includes(c._id.toString()),
+      isActive: activeCategoryIdSet.has(c._id.toString()),
     }));
 
-    // 2. Filter logic: Get active IDs based on filters
-    let activeFilterCategories = categoriesForClient;
-
-    if (searchParams.lang && searchParams.lang !== "All") {
-      activeFilterCategories = activeFilterCategories.filter(
-        (c) => c.language === searchParams.lang,
-      );
-    }
-
-    if (searchParams.genre && searchParams.genre !== "All") {
-      activeFilterCategories = activeFilterCategories.filter(
-        (c) => c.genre === searchParams.genre,
-      );
-    }
-
-    const filteredCategoryIds = activeFilterCategories.map((c) => c._id);
-
-    // 2.5 Fetch Author Details if filtering by Author
+    // 2. Fetch Author Details if filtering by Author
     let filterLabel = "";
     if (searchParams.author && /^[a-fA-F0-9]{24}$/.test(searchParams.author)) {
       try {
-        const authorDoc = await User.findById(searchParams.author).select(
-          "name",
-        );
-        if (authorDoc) {
-          filterLabel = `Articles by ${authorDoc.name}`;
+        const authorDoc = await User.findById(searchParams.author).select("name").lean();
+        if (authorDoc && (authorDoc as { name?: string }).name) {
+          filterLabel = `Articles by ${(authorDoc as { name: string }).name}`;
         }
-      } catch (e) {
+      } catch {
         console.warn("Invalid author ID:", searchParams.author);
       }
     }
 
     // 3. Build Query (use $and so search $or never overwrites publishedFilter.$or)
-    const query: any = { $and: [publishedFilter] };
+    const query: Record<string, unknown> = { $and: [publishedFilter] };
     if (searchParams.q) {
-      const safeQ = escapeRegex(searchParams.q.slice(0, 100));
-      query.$and.push({
+      const safeQ = escapeRegex(searchParams.q);
+      (query.$and as Array<Record<string, unknown>>).push({
         $or: [
           { title: { $regex: safeQ, $options: "i" } },
           { content: { $regex: safeQ, $options: "i" } },
@@ -116,56 +91,46 @@ async function getBlogData(searchParams: {
       });
     }
 
-    if (searchParams.category && searchParams.category !== "All") {
-      // Find the ID for the named category
-      const targetCat = categoriesForClient.find(
-        (c) => c.name === searchParams.category,
-      );
-      if (targetCat) {
-        query.category = targetCat._id;
-      } else {
-        // If name doesn't exist, we must still pass a valid ID or an ID that won't match
-        // Passing the name directy would cause BSONError
-        query.category = "000000000000000000000000";
-      }
-    } else if (
-      (searchParams.lang && searchParams.lang !== "All") ||
-      (searchParams.genre && searchParams.genre !== "All")
-    ) {
-      query.category = { $in: filteredCategoryIds };
+    // Strict intersection across category, language, and genre filters
+    const matchedCategoryIds = resolveBlogCategoryFilterIds(categoriesForClient, searchParams);
+    if (matchedCategoryIds !== null) {
+      query.category =
+        matchedCategoryIds.length > 0
+          ? { $in: matchedCategoryIds }
+          : "000000000000000000000000";
     }
 
     if (searchParams.author) {
-      if (/^[a-fA-F0-9]{24}$/.test(searchParams.author)) {
-        query.author = searchParams.author;
-      } else {
-        query.author = "000000000000000000000000";
-      }
+      query.author = /^[a-fA-F0-9]{24}$/.test(searchParams.author)
+        ? searchParams.author
+        : "000000000000000000000000";
     }
 
-    const isFiltering = !!(
+    const isFiltering = Boolean(
       searchParams.q ||
-      (searchParams.lang && searchParams.lang !== "All") ||
-      (searchParams.genre && searchParams.genre !== "All") ||
-      (searchParams.category && searchParams.category !== "All") ||
-      searchParams.author
+        searchParams.lang !== "All" ||
+        searchParams.genre !== "All" ||
+        searchParams.category !== "All" ||
+        searchParams.author,
     );
 
-    // Sorting
-    let sortQuery: any = { createdAt: -1 };
-    if (searchParams.sort === "oldest") {
-      sortQuery = { createdAt: 1 };
-    } else if (searchParams.sort === "popular") {
-      sortQuery = { views: -1 };
-    }
+    const sortQuery = resolveBlogSortSpec(searchParams.sort);
 
-    /* 
-       4. Featured Logic REMOVED per user request for "no manual data fixing". 
-       We now treat all posts equally in the feed, sorted by date/popularity. 
-    */
+    // 4. Fetch Count & sidebar data in parallel
+    const [totalPosts, trendingPosts, latestBreaking] = await Promise.all([
+      Post.countDocuments(query),
+      Post.find(publishedFilter)
+        .sort({ featured: -1, views: -1, _id: -1 })
+        .limit(4)
+        .select("title slug views category")
+        .populate("category", "name")
+        .lean(),
+      Post.findOne(publishedFilter)
+        .sort({ createdAt: -1, _id: -1 })
+        .select("title slug")
+        .lean(),
+    ]);
 
-    // 5. Fetch Count & Posts
-    const totalPosts = await Post.countDocuments(query);
     const totalPages = Math.ceil(totalPosts / postsPerPage);
     const currentPage = totalPages > 0 ? Math.min(requestedPage, totalPages) : 1;
     const skip = (currentPage - 1) * postsPerPage;
@@ -177,19 +142,6 @@ async function getBlogData(searchParams: {
       .select("title slug excerpt image category author createdAt readTime views likes")
       .populate("author", "name image")
       .populate("category", "name")
-      .lean();
-
-    // 6. Fetch Trending/Featured (Top 4)
-    const trendingPosts = await Post.find(publishedFilter)
-      .sort({ featured: -1, views: -1 })
-      .limit(4)
-      .select("title slug views category")
-      .populate("category", "name")
-      .lean();
-
-    const latestBreaking = await Post.findOne(publishedFilter)
-      .sort({ createdAt: -1 })
-      .select("title slug")
       .lean();
 
     return {
@@ -248,27 +200,18 @@ const getCachedBlogData = unstable_cache(
     lang: string,
     genre: string,
     category: string,
-    sort: string,
-    page: string,
+    sort: NormalizedBlogSearchParams["sort"],
+    page: number,
     author: string,
-  ) => getBlogData({ lang, genre, category, sort, page, author }),
+  ) => getBlogData({ q: "", lang, genre, category, sort, page, author }),
   ["blog-list-data"],
   { revalidate: 300, tags: ["blog-list"] },
 );
 
 export default async function BlogPage(props: {
-  searchParams: Promise<{
-    q?: string;
-    lang?: string;
-    genre?: string;
-    category?: string;
-    sort?: string;
-    page?: string;
-    author?: string;
-  }>;
+  searchParams: Promise<RawBlogSearchParams>;
 }) {
-  const searchParams = await props.searchParams;
-  const hasSearchQuery = Boolean(searchParams.q && searchParams.q.trim().length > 0);
+  const normalized = normalizeBlogSearchParams(await props.searchParams);
   const {
     feedPosts,
     trendingPosts,
@@ -279,15 +222,15 @@ export default async function BlogPage(props: {
     currentPage,
     filterLabel,
     error,
-  } = hasSearchQuery
-    ? await getBlogData(searchParams)
+  } = normalized.q
+    ? await getBlogData(normalized)
     : await getCachedBlogData(
-        searchParams.lang || "All",
-        searchParams.genre || "All",
-        searchParams.category || "All",
-        searchParams.sort || "newest",
-        searchParams.page || "1",
-        searchParams.author || "",
+        normalized.lang,
+        normalized.genre,
+        normalized.category,
+        normalized.sort,
+        normalized.page,
+        normalized.author,
       );
 
   // Logic to get some tags/categories for the sidebar cloud - use real ACTIVE categories

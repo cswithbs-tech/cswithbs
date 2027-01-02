@@ -430,6 +430,12 @@ export async function reconcileAcceptedReservations(
             {
               $gt: [
                 { $size: { $ifNull: ["$reconciledDayProviderIds", []] } },
+                { $size: { $ifNull: ["$bucketSettledDayIds", []] } },
+              ],
+            },
+            {
+              $gt: [
+                { $size: { $ifNull: ["$reconciledDayProviderIds", []] } },
                 { $ifNull: ["$bucketSettledDayCount", 0] },
               ],
             },
@@ -449,6 +455,12 @@ export async function reconcileAcceptedReservations(
             {
               $gt: [
                 { $size: { $ifNull: ["$reconciledMonthProviderIds", []] } },
+                { $size: { $ifNull: ["$bucketSettledMonthIds", []] } },
+              ],
+            },
+            {
+              $gt: [
+                { $size: { $ifNull: ["$reconciledMonthProviderIds", []] } },
                 { $ifNull: ["$bucketSettledMonthCount", 0] },
               ],
             },
@@ -458,13 +470,121 @@ export async function reconcileAcceptedReservations(
     ],
   })
     .select(
-      "_id reservedCount reservationReleasedCount reservationUnknownCount reservationState reservationDayKey reservationMonthKey acceptedProviderIds reconciledDayProviderIds reconciledMonthProviderIds bucketSettledDayCount bucketSettledMonthCount",
+      "_id reservedCount reservationReleasedCount reservationUnknownCount reservationState reservationDayKey reservationMonthKey acceptedProviderIds reconciledDayProviderIds reconciledMonthProviderIds bucketSettledDayIds bucketSettledMonthIds bucketSettledDayCount bucketSettledMonthCount",
     )
     .limit(100)
     .lean();
 
   let settledDayCount = 0;
   let settledMonthCount = 0;
+
+  async function settlePeriodForOp(params: {
+    opId: mongoose.Types.ObjectId;
+    bucketKey: string;
+    acceptedIds: string[];
+    observedIdSet: Set<string>;
+    alreadyReconciled: Set<string>;
+    alreadySettled: Set<string>;
+    reconciledField: "reconciledDayProviderIds" | "reconciledMonthProviderIds";
+    settledIdsField: "bucketSettledDayIds" | "bucketSettledMonthIds";
+    settledCountField: "bucketSettledDayCount" | "bucketSettledMonthCount";
+  }): Promise<{ appliedHere: number; settledCount: number }> {
+    const {
+      opId,
+      bucketKey,
+      acceptedIds,
+      observedIdSet,
+      alreadyReconciled,
+      alreadySettled,
+      reconciledField,
+      settledIdsField,
+      settledCountField,
+    } = params;
+
+    let appliedHere = 0;
+    const opIdStr = String(opId);
+    const newlyMatched = new Set<string>();
+
+    for (const pid of acceptedIds) {
+      if (!pid) continue;
+      const inAlready = alreadyReconciled.has(pid);
+      const inObserved = observedIdSet.has(pid);
+      if (!inAlready && !inObserved) continue;
+
+      if (!inAlready && inObserved) {
+        await NewsletterOperation.updateOne(
+          { _id: opId, [reconciledField]: { $ne: pid } },
+          { $addToSet: { [reconciledField]: pid, reconciledProviderIds: pid } },
+        );
+      }
+      newlyMatched.add(pid);
+    }
+
+    // Apply bucket decrements per-ID with durable idempotency key on the bucket document.
+    // Single-document atomicity on NewsletterQuotaBucket guarantees zero double-decrements
+    // and zero lost decrements even under concurrent readers or crashes between updates.
+    for (const pid of newlyMatched) {
+      if (alreadySettled.has(pid)) continue;
+      const settleKey = `${opIdStr}:${pid}`;
+
+      const dec = await NewsletterQuotaBucket.updateOne(
+        {
+          key: bucketKey,
+          reservedCount: { $gte: 1 },
+          appliedSettlementIds: { $ne: settleKey },
+        },
+        {
+          $inc: { reservedCount: -1 },
+          $addToSet: { appliedSettlementIds: settleKey },
+          $set: { updatedAt: now },
+        },
+      );
+
+      let confirmedApplied = dec.modifiedCount > 0;
+      if (confirmedApplied) {
+        appliedHere += 1;
+      } else {
+        // Check if another concurrent reader or pre-crash run already applied this exact key
+        const exists = await NewsletterQuotaBucket.exists({
+          key: bucketKey,
+          appliedSettlementIds: settleKey,
+        });
+        confirmedApplied = Boolean(exists);
+      }
+
+      if (confirmedApplied) {
+        const updatedOp = await NewsletterOperation.findOneAndUpdate(
+          { _id: opId },
+          { $addToSet: { [settledIdsField]: pid } },
+          { returnDocument: "after" },
+        )
+          .select(settledIdsField)
+          .lean();
+        const freshIds = Array.isArray((updatedOp as Record<string, unknown> | null)?.[settledIdsField])
+          ? ((updatedOp as Record<string, unknown>)[settledIdsField] as string[])
+          : [];
+        if (freshIds.length > 0) {
+          await NewsletterOperation.updateOne(
+            { _id: opId },
+            { $max: { [settledCountField]: freshIds.length } },
+          );
+        }
+        alreadySettled.add(pid);
+      }
+    }
+
+    const freshOp = await NewsletterOperation.findById(opId)
+      .select(`${settledIdsField} ${settledCountField}`)
+      .lean();
+    const freshArr = Array.isArray((freshOp as Record<string, unknown> | null)?.[settledIdsField])
+      ? ((freshOp as Record<string, unknown>)[settledIdsField] as string[])
+      : [];
+    const freshCount = Math.max(
+      freshArr.length,
+      Number((freshOp as Record<string, unknown> | null)?.[settledCountField] || 0),
+    );
+    return { appliedHere, settledCount: freshCount };
+  }
 
   for (const raw of ops) {
     const op = raw as {
@@ -476,102 +596,67 @@ export async function reconcileAcceptedReservations(
       acceptedProviderIds?: string[];
       reconciledDayProviderIds?: string[];
       reconciledMonthProviderIds?: string[];
+      bucketSettledDayIds?: string[];
+      bucketSettledMonthIds?: string[];
       bucketSettledDayCount?: number;
       bucketSettledMonthCount?: number;
     };
 
-    const acceptedIds = Array.isArray(op.acceptedProviderIds) ? op.acceptedProviderIds : [];
+    const acceptedIds = Array.isArray(op.acceptedProviderIds)
+      ? Array.from(new Set(op.acceptedProviderIds.filter(Boolean)))
+      : [];
     const alreadyDay = new Set(Array.isArray(op.reconciledDayProviderIds) ? op.reconciledDayProviderIds : []);
     const alreadyMonth = new Set(Array.isArray(op.reconciledMonthProviderIds) ? op.reconciledMonthProviderIds : []);
-    let prevSettledDay = Math.max(0, Number(op.bucketSettledDayCount || 0));
-    let prevSettledMonth = Math.max(0, Number(op.bucketSettledMonthCount || 0));
+    const alreadySettledDay = new Set(Array.isArray(op.bucketSettledDayIds) ? op.bucketSettledDayIds : []);
+    const alreadySettledMonth = new Set(Array.isArray(op.bucketSettledMonthIds) ? op.bucketSettledMonthIds : []);
+
+    let freshSettledDay = Math.max(alreadySettledDay.size, Number(op.bucketSettledDayCount || 0));
+    let freshSettledMonth = Math.max(alreadySettledMonth.size, Number(op.bucketSettledMonthCount || 0));
 
     // --- TODAY BUCKET ---
-    let freshDayCount = alreadyDay.size;
     if (op.reservationDayKey === todayBucketKey) {
-      if (todayIdSet.size > 0) {
-        for (const pid of acceptedIds) {
-          if (!pid || alreadyDay.has(pid) || !todayIdSet.has(pid)) continue;
-          const claimed = await NewsletterOperation.updateOne(
-            { _id: op._id, reconciledDayProviderIds: { $ne: pid } },
-            { $addToSet: { reconciledDayProviderIds: pid, reconciledProviderIds: pid } },
-          );
-          if (claimed.modifiedCount > 0) {
-            freshDayCount += 1;
-          }
-        }
-      }
-      // Recover any recorded-but-unapplied bucket decrement (crash-safe & double-decrement-proof!)
-      const pendingDayDelta = Math.max(0, freshDayCount - prevSettledDay);
-      if (pendingDayDelta > 0) {
-        const claimedSettlement = await NewsletterOperation.findOneAndUpdate(
-          {
-            _id: op._id,
-            $or: [
-              { bucketSettledDayCount: prevSettledDay },
-              ...(prevSettledDay === 0 ? [{ bucketSettledDayCount: { $exists: false } }] : []),
-            ],
-          },
-          { $set: { bucketSettledDayCount: prevSettledDay + pendingDayDelta } },
-          { returnDocument: "after" },
-        ).lean();
-        if (claimedSettlement) {
-          await NewsletterQuotaBucket.updateOne(
-            { key: todayBucketKey, reservedCount: { $gte: pendingDayDelta } },
-            { $inc: { reservedCount: -pendingDayDelta }, $set: { updatedAt: now } },
-          );
-          prevSettledDay += pendingDayDelta;
-          settledDayCount += pendingDayDelta;
-        }
-      }
+      const res = await settlePeriodForOp({
+        opId: op._id,
+        bucketKey: todayBucketKey,
+        acceptedIds,
+        observedIdSet: todayIdSet,
+        alreadyReconciled: alreadyDay,
+        alreadySettled: alreadySettledDay,
+        reconciledField: "reconciledDayProviderIds",
+        settledIdsField: "bucketSettledDayIds",
+        settledCountField: "bucketSettledDayCount",
+      });
+      settledDayCount += res.appliedHere;
+      freshSettledDay = res.settledCount;
     }
 
     // --- MONTH BUCKET ---
-    let freshMonthCount = alreadyMonth.size;
     if (op.reservationMonthKey === monthBucketKey) {
-      if (monthIdSet.size > 0) {
-        for (const pid of acceptedIds) {
-          if (!pid || alreadyMonth.has(pid) || !monthIdSet.has(pid)) continue;
-          const claimed = await NewsletterOperation.updateOne(
-            { _id: op._id, reconciledMonthProviderIds: { $ne: pid } },
-            { $addToSet: { reconciledMonthProviderIds: pid, reconciledProviderIds: pid } },
-          );
-          if (claimed.modifiedCount > 0) {
-            freshMonthCount += 1;
-          }
-        }
-      }
-      const pendingMonthDelta = Math.max(0, freshMonthCount - prevSettledMonth);
-      if (pendingMonthDelta > 0) {
-        const claimedSettlement = await NewsletterOperation.findOneAndUpdate(
-          {
-            _id: op._id,
-            $or: [
-              { bucketSettledMonthCount: prevSettledMonth },
-              ...(prevSettledMonth === 0 ? [{ bucketSettledMonthCount: { $exists: false } }] : []),
-            ],
-          },
-          { $set: { bucketSettledMonthCount: prevSettledMonth + pendingMonthDelta } },
-          { returnDocument: "after" },
-        ).lean();
-        if (claimedSettlement) {
-          await NewsletterQuotaBucket.updateOne(
-            { key: monthBucketKey, reservedCount: { $gte: pendingMonthDelta } },
-            { $inc: { reservedCount: -pendingMonthDelta }, $set: { updatedAt: now } },
-          );
-          prevSettledMonth += pendingMonthDelta;
-          settledMonthCount += pendingMonthDelta;
-        }
-      }
+      const res = await settlePeriodForOp({
+        opId: op._id,
+        bucketKey: monthBucketKey,
+        acceptedIds,
+        observedIdSet: monthIdSet,
+        alreadyReconciled: alreadyMonth,
+        alreadySettled: alreadySettledMonth,
+        reconciledField: "reconciledMonthProviderIds",
+        settledIdsField: "bucketSettledMonthIds",
+        settledCountField: "bucketSettledMonthCount",
+      });
+      settledMonthCount += res.appliedHere;
+      freshSettledMonth = res.settledCount;
     }
 
-    // Mark operation `released` ONLY when ALL accepted IDs are reconciled & settled in the month bucket
-    // AND zero unknown holds remain! Mixed operations remain `unknown_held`.
+    // Mark operation `released` ONLY when ALL accepted IDs are reconciled & settled
+    // in the month bucket (AND day bucket if still in the same UTC day) AND zero unknown holds remain!
     const unknownCount = Number(op.reservationUnknownCount || 0);
+    const daySatisfied =
+      op.reservationDayKey !== todayBucketKey || freshSettledDay >= acceptedIds.length;
     if (
       op.reservationState === "accepted_held" &&
       acceptedIds.length > 0 &&
-      prevSettledMonth >= acceptedIds.length &&
+      freshSettledMonth >= acceptedIds.length &&
+      daySatisfied &&
       unknownCount === 0
     ) {
       await NewsletterOperation.updateOne(

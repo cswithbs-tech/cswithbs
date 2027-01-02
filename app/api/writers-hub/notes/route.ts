@@ -7,7 +7,7 @@ import User from '@/models/User';
 import Notification from '@/models/Notification';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
-import { revalidatePath } from 'next/cache';
+import { revalidateCourseCaches } from '@/lib/cache-invalidation';
 import { escapeRegex, pickAllowedFields } from '@/lib/security';
 import { isAdmin, isStaff } from '@/lib/authz';
 
@@ -156,29 +156,32 @@ export async function POST(request: Request) {
 
         const note = await Note.create({ ...body, author: authorId, readTime: readTimeVal });
 
-        // Auto-broadcast if note is published immediately
-        if (body.status === 'published') {
-            try {
-                const subjectDoc = await Subject.findById(body.subject);
-                const subjectName = subjectDoc ? subjectDoc.name : 'a Course';
-                const subjectSlug = subjectDoc ? subjectDoc.slug : 'unknown';
+        let createdSubjectSlug: string | undefined;
+        if (body.subject) {
+            const subjectDoc = await Subject.findById(body.subject).select('name slug').lean();
+            createdSubjectSlug = (subjectDoc as { slug?: string } | null)?.slug;
 
-                await Notification.create({
-                    type: 'NEW_COURSE',
-                    recipient: null, // Global
-                    title: `New Note in ${subjectName}`,
-                    message: note.title,
-                    link: `/courses/${subjectSlug}/${note.slug}`
-                });
-            } catch (notifError) {
-                console.error("Failed to auto-broadcast note notification:", notifError);
+            // Auto-broadcast if note is published immediately
+            if (body.status === 'published') {
+                try {
+                    const subjectName = (subjectDoc as { name?: string } | null)?.name || 'a Course';
+                    await Notification.create({
+                        type: 'NEW_COURSE',
+                        recipient: null, // Global
+                        title: `New Note in ${subjectName}`,
+                        message: note.title,
+                        link: `/courses/${createdSubjectSlug || 'unknown'}/${note.slug}`
+                    });
+                } catch (notifError) {
+                    console.error("Failed to auto-broadcast note notification:", notifError);
+                }
             }
         }
 
-        revalidatePath('/writers-hub/notes');
-        revalidatePath('/courses');
-        revalidatePath('/courses/all');
-        revalidatePath('/');
+        revalidateCourseCaches({
+            subjectSlugs: [createdSubjectSlug],
+            lessonPairs: [{ subjectSlug: createdSubjectSlug, noteSlug: note.slug }],
+        });
         return NextResponse.json(note, { status: 201 });
     } catch (error: any) {
         if (error.code === 11000) {

@@ -14,6 +14,12 @@ import {
   sanitizeNewsletterHtml,
 } from "../lib/newsletter-render";
 import {
+  buildAdminGmailDraft,
+  MAX_GMAIL_COMPOSE_URL_LENGTH,
+} from "../lib/admin-gmail-draft";
+import { buildSafeConsentRepairSet } from "../lib/newsletter-confirmation";
+import { computeMemberNewsletterState } from "../lib/newsletter-ui-state";
+import {
   computeAudienceBreakdown,
   evaluateSubscriberEligibility,
 } from "../lib/newsletter-eligibility";
@@ -434,14 +440,18 @@ async function main() {
   });
 
   // 3. Consent, tokens & eligibility
-  await test("3. Eligibility strictly excludes pending, legacy_unverified, opted-out, bounced, complained & admins", () => {
+  await test("3. Eligibility strictly excludes pending, legacy_unverified, opted-out, bounced, complained; allows opted-in admins", () => {
     const admins = new Set(["admin@cswithbs.com"]);
     const base = { active: true, status: "confirmed", consentStatus: "double_opt_in", topics: ["digest"] };
 
     assert.equal(evaluateSubscriberEligibility({ email: "ok@example.com", ...base }, admins).eligible, true);
-    assert.equal(evaluateSubscriberEligibility({ email: "admin@cswithbs.com", ...base }, admins).eligible, false);
+    // Admins with explicit valid consent are eligible (no blanket admin_account exclusion)
+    assert.equal(evaluateSubscriberEligibility({ email: "admin@cswithbs.com", ...base }, admins).eligible, true);
+    // Admins WITHOUT valid consent remain excluded (no auto-enrollment by role)
+    assert.equal(evaluateSubscriberEligibility({ email: "admin@cswithbs.com", active: false, status: "pending", consentStatus: "none" }, admins).eligible, false);
     assert.equal(evaluateSubscriberEligibility({ email: "p@example.com", active: true, status: "pending", consentStatus: "none" }, admins).eligible, false);
     assert.equal(evaluateSubscriberEligibility({ email: "l@example.com", active: true, status: "confirmed", consentStatus: "legacy_unverified" }, admins).eligible, false);
+    assert.equal(evaluateSubscriberEligibility({ email: "l2@example.com", active: true, status: "confirmed", consentStatus: "double_opt_in", suppressionReason: "legacy_import_review" }, admins).eligible, false);
     assert.equal(evaluateSubscriberEligibility({ email: "u@example.com", active: false, status: "unsubscribed", consentStatus: "double_opt_in" }, admins).eligible, false);
     assert.equal(evaluateSubscriberEligibility({ email: "b@example.com", active: true, status: "bounced", consentStatus: "double_opt_in" }, admins).eligible, false);
     assert.equal(evaluateSubscriberEligibility({ email: "c@example.com", active: true, status: "complained", consentStatus: "double_opt_in" }, admins).eligible, false);
@@ -958,6 +968,138 @@ async function main() {
       assert.doesNotMatch(content, /BUTTONDOWN_API_KEY|api\.buttondown\.email/i);
       assert.doesNotMatch(content, /n8n-local|localhost:5678/i);
     }
+  });
+
+  // 9. Unified 10-state newsletter onboarding matrix
+  await test("9. Onboarding decision matrix handles all 10 user states safely without inferring consent", () => {
+    const baseSubConfirmed = {
+      email: "m@example.com",
+      active: true,
+      status: "confirmed",
+      consentStatus: "double_opt_in",
+      topics: ["digest"],
+    };
+
+    // Existing member with no subscriber record -> legacy_member_new popup
+    const s1 = computeMemberNewsletterState({ roles: ["USER"], emailVerified: true }, null);
+    assert.equal(s1.decided, false);
+    assert.equal(s1.promptKind, "legacy_member_new");
+    assert.equal(s1.requiresConfirmationLink, false);
+
+    // Existing member with legacy_unverified -> legacy_member_previous popup
+    const s2 = computeMemberNewsletterState(
+      { roles: ["USER"], emailVerified: false },
+      { email: "m@example.com", active: false, status: "pending", consentStatus: "legacy_unverified", suppressionReason: "legacy_import_review" },
+    );
+    assert.equal(s2.decided, false);
+    assert.equal(s2.promptKind, "legacy_member_previous");
+    assert.equal(s2.requiresConfirmationLink, true);
+    assert.equal(s2.subscribed, false);
+
+    // New email/password signup -> no popup (only checkbox during signup)
+    const s3 = computeMemberNewsletterState(
+      { roles: ["USER"], emailVerified: false, newsletterSignupSource: "credentials", newsletterOnboardingVersion: 1 },
+      null,
+    );
+    assert.equal(s3.decided, true);
+    assert.equal(s3.promptKind, "none");
+
+    // First-time Google/GitHub signup -> inline welcome card, never auto-subscribed
+    const s4 = computeMemberNewsletterState(
+      { roles: ["USER"], emailVerified: true, newsletterSignupSource: "google", newsletterOnboardingVersion: 1 },
+      null,
+    );
+    assert.equal(s4.decided, false);
+    assert.equal(s4.promptKind, "oauth_welcome_card");
+    assert.equal(s4.subscribed, false);
+
+    // Returning/dismissed across devices -> no popup
+    const s5 = computeMemberNewsletterState(
+      { roles: ["USER"], emailVerified: true, newsletterPromptDismissedAt: new Date(), newsletterPromptDecision: "no_thanks" },
+      null,
+    );
+    assert.equal(s5.decided, true);
+    assert.equal(s5.promptKind, "none");
+
+    // ADMIN / SUPER_ADMIN -> no public popup, personal preference in dashboard/profile
+    const s6 = computeMemberNewsletterState({ roles: ["ADMIN"], emailVerified: true }, null);
+    assert.equal(s6.isAdmin, true);
+    assert.equal(s6.decided, true);
+    assert.equal(s6.promptKind, "none");
+
+    // Confirmed active subscriber -> preserve subscription, do not ask again
+    const s7 = computeMemberNewsletterState({ roles: ["USER"], emailVerified: true }, baseSubConfirmed);
+    assert.equal(s7.subscribed, true);
+    assert.equal(s7.decided, true);
+    assert.equal(s7.promptKind, "none");
+
+    // Genuine pending confirmation -> no repeated popup
+    const s8 = computeMemberNewsletterState(
+      { roles: ["USER"], emailVerified: false },
+      { email: "m@example.com", active: false, status: "pending", consentStatus: "none" },
+    );
+    assert.equal(s8.status, "pending");
+    assert.equal(s8.decided, true);
+    assert.equal(s8.promptKind, "none");
+
+    // Previously unsubscribed -> no popup
+    const s9 = computeMemberNewsletterState(
+      { roles: ["USER"], emailVerified: true },
+      { email: "m@example.com", active: false, status: "unsubscribed", consentStatus: "double_opt_in" },
+    );
+    assert.equal(s9.status, "unsubscribed");
+    assert.equal(s9.decided, true);
+    assert.equal(s9.promptKind, "none");
+
+    // Hard bounce / complaint / admin suppressed -> excluded, no popup
+    for (const st of ["bounced", "complained", "suppressed"]) {
+      const s10 = computeMemberNewsletterState(
+        { roles: ["USER"], emailVerified: true },
+        { email: "m@example.com", active: false, status: st, consentStatus: "double_opt_in" },
+      );
+      assert.equal(s10.subscribed, false);
+      assert.equal(s10.decided, true);
+      assert.equal(s10.promptKind, "none");
+    }
+  });
+
+  // 10. Safe legacy marker resolution & Contact admins Gmail draft encoding
+  await test("10. Safe legacy marker repair preserves real suppressions & Gmail draft uses Bcc and flags long drafts", () => {
+    assert.deepEqual(buildSafeConsentRepairSet("legacy_import_review"), { suppressionReason: "" });
+    assert.deepEqual(buildSafeConsentRepairSet("complaint"), {});
+    assert.deepEqual(buildSafeConsentRepairSet("hard_bounce"), {});
+    assert.deepEqual(buildSafeConsentRepairSet("admin_suppressed"), {});
+    assert.deepEqual(buildSafeConsentRepairSet("user_unsubscribed"), {});
+
+    const single = buildAdminGmailDraft({
+      recipientEmails: ["a@cswithbs.com"],
+      subject: "Hello & Welcome?",
+      body: "Line 1\nLine 2 & more",
+    });
+    assert.equal(single.usedBcc, false);
+    assert.equal(single.tooLong, false);
+    assert.match(single.composeUrl, /^https:\/\/mail\.google\.com\/mail\/\?/);
+    assert.match(single.composeUrl, /to=a%40cswithbs\.com/);
+    assert.match(single.composeUrl, /su=Hello\+%26\+Welcome%3F/);
+
+    const multi = buildAdminGmailDraft({
+      recipientEmails: ["a@cswithbs.com", "b@cswithbs.com", "A@cswithbs.com"],
+      subject: "Team update",
+      body: "Short note",
+    });
+    assert.equal(multi.usedBcc, true);
+    assert.equal(multi.recipientCount, 2);
+    assert.match(multi.composeUrl, /bcc=/);
+    assert.doesNotMatch(multi.composeUrl, /[?&]to=/);
+    assert.match(multi.copyText, /^Bcc: a@cswithbs\.com, b@cswithbs\.com/);
+
+    const huge = buildAdminGmailDraft({
+      recipientEmails: ["a@cswithbs.com"],
+      subject: "Long draft",
+      body: "x".repeat(MAX_GMAIL_COMPOSE_URL_LENGTH + 500),
+    });
+    assert.equal(huge.tooLong, true);
+    assert.ok(huge.copyText.includes("x".repeat(100)));
   });
 
   console.log(`\nALL ${passed} EMAIL HUB TESTS PASSED`);

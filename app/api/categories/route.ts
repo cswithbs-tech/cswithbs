@@ -4,6 +4,7 @@ import dbConnect from '@/lib/db';
 import Category from '@/models/Category';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
+import { revalidateBlogCaches } from '@/lib/cache-invalidation';
 
 export async function GET(req: Request) {
   try {
@@ -60,6 +61,8 @@ export async function POST(req: Request) {
       genre,
       language: language || 'English'
     });
+
+    revalidateBlogCaches({ includeHome: false, includeFeedAndSitemap: false });
 
     return NextResponse.json(newCategory);
   } catch (error) {

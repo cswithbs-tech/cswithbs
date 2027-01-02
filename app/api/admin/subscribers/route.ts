@@ -19,16 +19,19 @@ function parseSafeInt(raw: string | null, fallback: number, min: number, max: nu
   return Math.min(parsed, max);
 }
 
-function deriveExclusionLabel(sub: Record<string, unknown>, adminEmails: Set<string>): string {
-  const email = normalizeEmail(sub.email);
-  if (adminEmails.has(email)) return "Admin account (excluded)";
+function deriveExclusionLabel(sub: Record<string, unknown>): string {
   const st = String(sub.status || "").toLowerCase();
   const cs = String(sub.consentStatus || "").toLowerCase();
-  if (st === "complained") return "Spam complaint (suppressed)";
-  if (st === "bounced") return "Hard bounce (suppressed)";
-  if (st === "suppressed") return "Admin suppressed";
+  const sr = String(sub.suppressionReason || "");
+  if (st === "complained" || sr === "complaint") return "Spam complaint (suppressed)";
+  if (st === "bounced" || sub.bounceType === "hard" || sr === "hard_bounce") {
+    return "Hard bounce (suppressed)";
+  }
   if (st === "unsubscribed" || sub.active === false) return "Unsubscribed";
-  if (cs === "legacy_unverified") return "Legacy unverified (needs review)";
+  if (st === "suppressed" || sr === "admin_suppressed") return "Admin suppressed";
+  if (cs === "legacy_unverified" || sr === "legacy_import_review") {
+    return "Legacy unverified (needs review)";
+  }
   if (st === "pending") return "Pending confirmation";
   if (st === "confirmed" && (cs === "double_opt_in" || cs === "explicit")) return "";
   return "Unverified consent";
@@ -63,12 +66,8 @@ export async function GET(request: Request) {
     const adminEmailsList = adminUsers
       .map((u) => normalizeEmail((u as { email?: string }).email))
       .filter(Boolean);
-    const adminEmailSet = new Set(adminEmailsList);
 
     const andConditions: Record<string, unknown>[] = [];
-    if (adminEmailsList.length > 0) {
-      andConditions.push({ email: { $nin: adminEmailsList } });
-    }
     if (query) {
       andConditions.push({
         email: { $regex: escapeRegex(query.slice(0, 100)), $options: "i" },
@@ -104,11 +103,16 @@ export async function GET(request: Request) {
           status: "confirmed",
           active: true,
           consentStatus: { $in: ["double_opt_in", "explicit"] },
+          suppressionReason: {
+            $nin: ["complaint", "hard_bounce", "admin_suppressed", "legacy_import_review"],
+          },
+          bounceType: { $ne: "hard" },
         });
       } else if (status === "legacy_unverified") {
         andConditions.push({
           $or: [
             { consentStatus: "legacy_unverified" },
+            { suppressionReason: "legacy_import_review" },
             {
               status: { $exists: false },
               active: { $ne: false },
@@ -137,8 +141,7 @@ export async function GET(request: Request) {
     }
 
     const filter = andConditions.length > 0 ? { $and: andConditions } : {};
-    const baseAdminExclusion =
-      adminEmailsList.length > 0 ? { email: { $nin: adminEmailsList } } : {};
+    const baseFilter: Record<string, unknown> = {};
 
     let sortQuery: Record<string, 1 | -1> = { email: 1 };
     if (sortParam === "alpha_desc") sortQuery = { email: -1 };
@@ -172,33 +175,34 @@ export async function GET(request: Request) {
         .limit(limit)
         .lean(),
       Subscriber.countDocuments(filter),
-      Subscriber.countDocuments(baseAdminExclusion),
+      Subscriber.countDocuments(baseFilter),
       Subscriber.countDocuments({
-        ...baseAdminExclusion,
         status: "confirmed",
         active: true,
         consentStatus: { $in: ["double_opt_in", "explicit"] },
+        suppressionReason: {
+          $nin: ["complaint", "hard_bounce", "admin_suppressed", "legacy_import_review"],
+        },
+        bounceType: { $ne: "hard" },
       }),
       Subscriber.countDocuments({
-        ...baseAdminExclusion,
         status: "pending",
         consentStatus: { $ne: "legacy_unverified" },
+        suppressionReason: { $ne: "legacy_import_review" },
       }),
       Subscriber.countDocuments({
-        ...baseAdminExclusion,
         $or: [
           { status: "unsubscribed" },
           { status: { $exists: false }, active: false },
         ],
       }),
       Subscriber.countDocuments({
-        ...baseAdminExclusion,
         status: { $in: ["bounced", "complained", "suppressed"] },
       }),
       Subscriber.countDocuments({
-        ...baseAdminExclusion,
         $or: [
           { consentStatus: "legacy_unverified" },
+          { suppressionReason: "legacy_import_review" },
           { status: { $exists: false }, active: { $ne: false } },
         ],
       }),
@@ -209,7 +213,7 @@ export async function GET(request: Request) {
       const row = s as Record<string, unknown>;
       return {
         ...row,
-        exclusionReason: deriveExclusionLabel(row, adminEmailSet),
+        exclusionReason: deriveExclusionLabel(row),
       };
     });
 

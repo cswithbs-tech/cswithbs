@@ -37,23 +37,35 @@ export async function POST(req: Request) {
     const tokenHash = hashOpaqueToken(rawToken);
     const now = new Date();
 
-    // Atomic single-use token consumption; NEVER clears bounced, complained, or suppressed records
+    // Atomic single-use token consumption; NEVER clears bounced, complained, or admin_suppressed records.
+    // Safely resolves ONLY the obsolete `legacy_import_review` marker on valid fresh consent.
     const updated = await Subscriber.findOneAndUpdate(
       {
         confirmTokenHash: tokenHash,
         confirmTokenExpiresAt: { $gt: now },
         status: { $nin: ["bounced", "complained", "suppressed"] },
+        suppressionReason: { $nin: ["complaint", "hard_bounce", "admin_suppressed"] },
+        bounceType: { $ne: "hard" },
       },
-      {
-        $set: {
-          status: "confirmed",
-          active: true,
-          consentStatus: "double_opt_in",
-          confirmedAt: now,
-          confirmTokenHash: null,
-          confirmTokenExpiresAt: null,
+      [
+        {
+          $set: {
+            status: "confirmed",
+            active: true,
+            consentStatus: "double_opt_in",
+            confirmedAt: now,
+            confirmTokenHash: null,
+            confirmTokenExpiresAt: null,
+            suppressionReason: {
+              $cond: [
+                { $eq: ["$suppressionReason", "legacy_import_review"] },
+                "",
+                "$suppressionReason",
+              ],
+            },
+          },
         },
-      },
+      ],
       { returnDocument: "after" },
     ).lean();
 

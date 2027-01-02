@@ -6,6 +6,10 @@ import { UAParser } from 'ua-parser-js';
 import { iso2ToCountry } from '@/lib/country';
 import { checkRateLimit, getClientIp } from '@/lib/security';
 import { CUSTOM_TRACKING_ENABLED } from '@/lib/features';
+import {
+  sanitizeAnalyticsPath,
+  sanitizeAnalyticsReferrer,
+} from '@/lib/analytics-sanitize';
 
 const BOT_UA_PATTERN = /bot|crawler|spider|crawling|scraper|curl|wget|python-requests|headless|puppeteer|playwright|scrapy|facebookexternalhit|gptbot|claudebot|anthropic|bytespider|amazonbot/i;
 
@@ -41,8 +45,15 @@ export async function POST(request: Request) {
     if (!rawPath || typeof rawPath !== 'string') {
       return NextResponse.json({ error: 'Invalid path' }, { status: 400 });
     }
-    const path = rawPath.slice(0, 500);
-    const referrer = typeof rawReferrer === 'string' ? rawReferrer.slice(0, 500) : '';
+    const sanitizedPath = sanitizeAnalyticsPath(rawPath);
+    if (sanitizedPath.isSensitive) {
+      return NextResponse.json({ success: true, ignored: true });
+    }
+    const path = sanitizedPath.pathname;
+    const { utmSource, utmMedium, utmCampaign } = sanitizedPath;
+    const referrer = sanitizeAnalyticsReferrer(
+      typeof rawReferrer === 'string' ? rawReferrer : '',
+    );
     const visitorId =
       typeof rawVisitorId === 'string' && /^[A-Za-z0-9_-]{6,100}$/.test(rawVisitorId)
         ? rawVisitorId
@@ -50,11 +61,6 @@ export async function POST(request: Request) {
 
     // 1. Validate Input & Backwards Compatibility
     const effectiveVisitorId = visitorId || ip;
-
-    // 2. Ignore Admin Paths & API calls (except this one)
-    if (path.startsWith('/admin') || path.startsWith('/api') || path.startsWith('/_next') || path.startsWith('/writers-hub')) {
-      return NextResponse.json({ success: true, ignored: true });
-    }
 
     // 3. User Agent Parsing
     const parser = new UAParser(userAgent);
@@ -93,17 +99,6 @@ export async function POST(request: Request) {
     } else {
       country = 'Unknown';
     }
-
-    // 5. UTM Parameter Extraction
-    let utmSource = '';
-    let utmMedium = '';
-    let utmCampaign = '';
-    try {
-      const urlObj = new URL(path, 'http://dummy');
-      utmSource = urlObj.searchParams.get('utm_source') || '';
-      utmMedium = urlObj.searchParams.get('utm_medium') || '';
-      utmCampaign = urlObj.searchParams.get('utm_campaign') || '';
-    } catch {}
 
     await dbConnect();
 

@@ -29,6 +29,8 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -50,6 +52,22 @@ jobs:
 
       - name: TypeScript check
         run: npx tsc --noEmit
+
+      - name: ESLint regression check (no new violations)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          npm run lint -- --format json -o /tmp/eslint-head.json || true
+          if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git worktree add --detach /tmp/ci-lint-base "$BASE_SHA"
+            cp -r node_modules /tmp/ci-lint-base/node_modules
+            (cd /tmp/ci-lint-base && npm run lint -- --format json -o /tmp/eslint-base.json || true)
+            git worktree remove --force /tmp/ci-lint-base
+            node .github/scripts/check-lint-regression.mjs /tmp/eslint-base.json /tmp/eslint-head.json
+          else
+            echo "Base commit history unavailable; reporting head ESLint summary without failing on historical debt."
+            node .github/scripts/check-lint-regression.mjs /tmp/eslint-missing.json /tmp/eslint-head.json
+          fi
 
       - name: Production build check
         env:

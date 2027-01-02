@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Button } from "@/app/components/ui/Button";
 import { EmailEditor } from "./components/EmailEditor/EmailEditor";
+import { ContactAdminsModal } from "./components/ContactAdminsModal";
 import { useToast } from "@/app/context/ToastContext";
 import { ConfirmDialog } from "@/app/components/ui/ConfirmDialog";
 import { EMAIL_PRESET_TEMPLATES, type EmailPresetTemplate } from "@/lib/emailPresets";
@@ -225,6 +226,7 @@ export default function NewsletterPage() {
 
   // Modals
   const [showTemplateModal, setShowTemplateModal] = useState(false);
+  const [showContactAdminsModal, setShowContactAdminsModal] = useState(false);
   const [showPreviewModal, setShowPreviewModal] = useState(false);
   const [previewTab, setPreviewTab] = useState<"html" | "text">("html");
   const [previewDevice, setPreviewDevice] = useState<"desktop" | "mobile">("desktop");
@@ -850,6 +852,9 @@ export default function NewsletterPage() {
           </Button>
           {view === "list" && (
             <>
+              <Button variant="outline" size="sm" onClick={() => setShowContactAdminsModal(true)}>
+                <Mail size={14} className="mr-1.5" /> Contact admins
+              </Button>
               <Button variant="outline" size="sm" onClick={() => setShowTemplateModal(true)}>
                 <Sparkles size={14} className="mr-1.5" /> Templates
               </Button>
@@ -1704,6 +1709,11 @@ export default function NewsletterPage() {
           </div>
         </div>
       )}
+
+      <ContactAdminsModal
+        open={showContactAdminsModal}
+        onClose={() => setShowContactAdminsModal(false)}
+      />
 
       <ConfirmDialog
         isOpen={Boolean(confirmDeleteId)}

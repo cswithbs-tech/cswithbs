@@ -12,7 +12,7 @@ import { getSiteSettings } from "@/lib/settings";
 import { GoogleTagManager } from "@next/third-parties/google";
 import { GlobalNotificationObserver } from "./components/GlobalNotificationObserver";
 import ProgressBarProvider from "./components/ProgressBarProvider";
-import { Analytics } from "@vercel/analytics/next";
+import { SafeVercelAnalytics } from "./components/SafeVercelAnalytics";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const outfit = Outfit({ subsets: ["latin"], variable: "--font-outfit" });
@@ -84,7 +84,7 @@ export default async function RootLayout({
           />
         </noscript>
         <GoogleTagManager gtmId={GTM_ID} />
-        <Analytics />
+        <SafeVercelAnalytics />
         <ProgressBarProvider />
         <ThemeProvider>
           <AuthProvider>

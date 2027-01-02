@@ -64,11 +64,12 @@ async function buildReadOnlyAudit() {
 
     const st = String(x.status || "").toLowerCase();
     const cs = String(x.consentStatus || "").toLowerCase();
+    const sr = String((s as { suppressionReason?: string }).suppressionReason || "");
     if (st === "complained") counts.complained += 1;
     else if (st === "bounced") counts.bounced += 1;
     else if (st === "suppressed") counts.suppressed += 1;
     else if (st === "unsubscribed" || x.active === false) counts.unsubscribed += 1;
-    else if (cs === "legacy_unverified") counts.legacyUnverified += 1;
+    else if (cs === "legacy_unverified" || sr === "legacy_import_review") counts.legacyUnverified += 1;
     else if (st === "confirmed" && (cs === "double_opt_in" || cs === "explicit")) counts.confirmed += 1;
     else counts.pending += 1;
   }

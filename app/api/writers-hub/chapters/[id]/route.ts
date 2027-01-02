@@ -6,7 +6,7 @@ import Note from "@/models/Note";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { pickAllowedFields } from "@/lib/security";
-import { revalidatePath } from "next/cache";
+import { revalidateCourseCaches } from "@/lib/cache-invalidation";
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -69,7 +69,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       delete body.slug;
     }
 
-    const chapter = await Chapter.findByIdAndUpdate(id, body, { new: true })
+    const existingChapter = await Chapter.findById(id)
+      .populate("subject", "slug")
+      .lean();
+    if (!existingChapter) {
+      return NextResponse.json({ error: "Chapter not found" }, { status: 404 });
+    }
+
+    const chapter = await Chapter.findByIdAndUpdate(id, body, { returnDocument: "after" })
         .populate("subject", "name slug")
         .lean();
 
@@ -77,10 +84,12 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       return NextResponse.json({ error: "Chapter not found" }, { status: 404 });
     }
 
-    revalidatePath("/courses");
-    if ((chapter as any)?.subject?.slug) {
-      revalidatePath(`/courses/${(chapter as any).subject.slug}`, "layout");
-    }
+    revalidateCourseCaches({
+      subjectSlugs: [
+        (existingChapter as { subject?: { slug?: string } }).subject?.slug,
+        (chapter as { subject?: { slug?: string } }).subject?.slug,
+      ],
+    });
 
     return NextResponse.json(chapter);
   } catch (error: any) {
@@ -116,12 +125,14 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
         return NextResponse.json({ error: `Cannot delete chapter because ${notesUsingChapter} notes are assigned to it.` }, { status: 400 });
     }
 
-    const chapter = await Chapter.findByIdAndDelete(id);
+    const chapter = await Chapter.findByIdAndDelete(id).populate("subject", "slug").lean();
     if (!chapter) {
       return NextResponse.json({ error: "Chapter not found" }, { status: 404 });
     }
 
-    revalidatePath("/courses");
+    revalidateCourseCaches({
+      subjectSlugs: [(chapter as { subject?: { slug?: string } }).subject?.slug],
+    });
 
     return NextResponse.json({ message: "Chapter deleted successfully" });
   } catch (error) {

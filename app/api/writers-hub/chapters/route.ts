@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { revalidatePath } from 'next/cache';
+import { revalidateCourseCaches } from '@/lib/cache-invalidation';
 import dbConnect from "@/lib/db";
 import Chapter from "@/models/Chapter";
 import Subject from "@/models/Subject";
@@ -76,10 +76,9 @@ export async function POST(request: Request) {
       .populate({ path: "subject", model: Subject, select: "name slug" })
       .lean();
 
-    revalidatePath('/courses');
-    if ((populatedChapter as any)?.subject?.slug) {
-      revalidatePath(`/courses/${(populatedChapter as any).subject.slug}`, 'layout');
-    }
+    revalidateCourseCaches({
+      subjectSlugs: [(populatedChapter as { subject?: { slug?: string } } | null)?.subject?.slug],
+    });
 
     return NextResponse.json(populatedChapter, { status: 201 });
   } catch (error: any) {

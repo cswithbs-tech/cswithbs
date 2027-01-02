@@ -178,8 +178,8 @@ export function SignupForm({ registrationEnabled }: SignupFormProps) {
               className="mt-0.5 rounded border-white/20 accent-accent"
             />
             <span>
-              Optional: Send me a confirmation link for CSwithBS newsletter updates.
-              You can create an account without subscribing.
+              Email me new study notes, course updates and occasional greetings.
+              I’ll confirm by email.
             </span>
           </label>
 

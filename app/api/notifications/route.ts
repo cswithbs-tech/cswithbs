@@ -16,33 +16,43 @@ export async function GET() {
     }
 
     await dbConnect();
-    const userId = (session.user as any).id;
+    const userId = (session.user as { id?: string }).id;
 
-    // Fetch user so we have readNotifications and hiddenNotifications array
-    const user = await User.findById(userId).select('readNotifications hiddenNotifications');
-    const readIds = user?.readNotifications?.map((id: any) => id.toString()) || [];
-    const hiddenIds = user?.hiddenNotifications?.map((id: any) => id.toString()) || [];
+    // Lean read with Set lookup for O(1) read checks
+    const user = (await User.findById(userId)
+      .select("readNotifications hiddenNotifications")
+      .lean()) as {
+      readNotifications?: Array<{ toString(): string }>;
+      hiddenNotifications?: Array<{ toString(): string }>;
+    } | null;
 
-    // Fetch notifications:
-    // 1. Where _id is not in hiddenIds
-    // 2. Where recipient is null (global) OR recipient is userId (personal)
+    const readIdSet = new Set((user?.readNotifications || []).map((id) => id.toString()));
+    const hiddenIds = (user?.hiddenNotifications || []).map((id) => id.toString());
+
     const notifications = await Notification.find({
       _id: { $nin: hiddenIds },
-      $or: [{ recipient: null }, { recipient: userId }]
-    }).sort({ createdAt: -1 }).limit(50);
+      $or: [{ recipient: null }, { recipient: userId }],
+    })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean();
 
-    // Map through and attach an `isRead` flag based on if the ID is in the user's readNotifications array
-    const formatted = notifications.map(notif => {
-      const doc = notif.toObject();
+    let unreadCount = 0;
+    const formatted = notifications.map((doc) => {
+      const id = String(doc._id);
+      const isRead = readIdSet.has(id);
+      if (!isRead) unreadCount += 1;
       return {
         ...doc,
-        isRead: readIds.includes(doc._id.toString())
+        _id: id,
+        isRead,
       };
     });
 
-    const unreadCount = formatted.filter(n => !n.isRead).length;
-
-    return NextResponse.json({ notifications: formatted, unreadCount });
+    return NextResponse.json(
+      { notifications: formatted, unreadCount },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
   } catch (error) {
     console.error('GET /api/notifications failed:', error);
     return NextResponse.json({ error: 'Failed to load notifications' }, { status: 500 });

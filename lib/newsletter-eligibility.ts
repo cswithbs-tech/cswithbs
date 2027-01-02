@@ -13,7 +13,6 @@ export interface SubscriberLike {
 
 export type ExclusionReason =
   | "invalid_email"
-  | "admin_account"
   | "complained"
   | "bounced"
   | "unsubscribed"
@@ -29,11 +28,16 @@ export type EligibilityResult =
 
 /**
  * Authoritative server-side consent & suppression eligibility gate.
- * Never infers consent from source label, signup date, or `active` flag alone.
+ * Used consistently across profile status, admin counts, audience preview,
+ * approval, individual delivery, broadcast, and resume.
+ *
+ * - Never infers consent from source label, role, signup date, or `active` flag alone.
+ * - ADMIN and SUPER_ADMIN accounts follow the exact same consent rules as members:
+ *   no blanket exclusion and no auto-enrollment by role.
  */
 export function evaluateSubscriberEligibility(
   sub: SubscriberLike | null | undefined,
-  adminEmails: Set<string>,
+  _adminEmails?: Set<string>,
   options: {
     audienceMode?: "all_confirmed" | "topic_segment";
     targetTopics?: string[];
@@ -43,10 +47,6 @@ export function evaluateSubscriberEligibility(
   const emailNormalized = normalizeEmail(sub?.email);
   if (!sub || !isValidEmail(emailNormalized)) {
     return { eligible: false, reason: "invalid_email", emailNormalized };
-  }
-
-  if (adminEmails.has(emailNormalized)) {
-    return { eligible: false, reason: "admin_account", emailNormalized };
   }
 
   const status = String(sub.status || "").toLowerCase();
@@ -63,16 +63,23 @@ export function evaluateSubscriberEligibility(
   ) {
     return { eligible: false, reason: "bounced", emailNormalized };
   }
-  if (status === "unsubscribed" || sub.active === false) {
+  if (status === "unsubscribed") {
     return { eligible: false, reason: "unsubscribed", emailNormalized };
   }
   if (status === "suppressed" || sub.suppressionReason === "admin_suppressed") {
     return { eligible: false, reason: "suppressed", emailNormalized };
   }
 
-  // Must be explicitly confirmed (double opt-in or audited explicit consent)
+  // Migrated legacy records (`active: false, status: "pending", consentStatus: "legacy_unverified"`)
+  // and genuine pending records must be classified accurately rather than collapsed into "unsubscribed".
   if (consent === "legacy_unverified" || sub.suppressionReason === "legacy_import_review") {
     return { eligible: false, reason: "legacy_unverified", emailNormalized };
+  }
+  if (status === "pending") {
+    return { eligible: false, reason: "pending", emailNormalized };
+  }
+  if (sub.active === false) {
+    return { eligible: false, reason: "unsubscribed", emailNormalized };
   }
   if (status !== "confirmed") {
     return { eligible: false, reason: "pending", emailNormalized };
@@ -118,7 +125,7 @@ export interface AudienceBreakdown {
 
 export function computeAudienceBreakdown(
   subscribers: SubscriberLike[],
-  adminEmails: Set<string>,
+  adminEmails?: Set<string>,
   options: {
     audienceMode?: "all_confirmed" | "topic_segment";
     targetTopics?: string[];
@@ -127,7 +134,6 @@ export function computeAudienceBreakdown(
 ): AudienceBreakdown {
   const exclusions: Record<ExclusionReason, number> = {
     invalid_email: 0,
-    admin_account: 0,
     complained: 0,
     bounced: 0,
     unsubscribed: 0,
