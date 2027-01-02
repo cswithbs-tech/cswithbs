@@ -15,6 +15,7 @@ import {
   resolveBlogSortSpec,
   type CategorySummary,
 } from "../lib/blog-query";
+import { computeMemberNewsletterState } from "../lib/newsletter-ui-state";
 
 let passed = 0;
 
@@ -124,18 +125,49 @@ function main() {
     assert.deepEqual(resolveBlogSortSpec("popular"), { views: -1, createdAt: -1, _id: -1 });
   });
 
-  // 3. CI lint regression gate fixture test
-  test("check-lint-regression.mjs passes unchanged baseline and fails on deliberate new violation", () => {
+  // 3. Presentation tracking across devices & reloads
+  test("computeMemberNewsletterState honors presented state across reloads/devices", () => {
+    const presentedByDate = computeMemberNewsletterState(
+      { roles: ["USER"], emailVerified: true, newsletterPromptPresentedAt: new Date() },
+      null,
+    );
+    assert.equal(presentedByDate.decided, true);
+    assert.equal(presentedByDate.promptKind, "none");
+
+    const presentedByDecision = computeMemberNewsletterState(
+      { roles: ["USER"], emailVerified: true, newsletterPromptDecision: "presented" },
+      null,
+    );
+    assert.equal(presentedByDecision.decided, true);
+    assert.equal(presentedByDecision.promptKind, "none");
+  });
+
+  // 4. CI lint regression gate fixture test (different roots, increase, missing base/head, malformed)
+  test("check-lint-regression.mjs handles different roots, increases, missing base/head & malformed reports", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cswithbs-lint-test-"));
     try {
       const baseFile = path.join(tmpDir, "base.json");
       const sameFile = path.join(tmpDir, "same.json");
       const badFile = path.join(tmpDir, "bad.json");
+      const malformedFile = path.join(tmpDir, "malformed.json");
+      const missingBase = path.join(tmpDir, "does-not-exist-base.json");
+      const missingHead = path.join(tmpDir, "does-not-exist-head.json");
       const script = path.resolve(process.cwd(), ".github/scripts/check-lint-regression.mjs");
+
+      const baseRoot = path.resolve(tmpDir, "checkout-a");
+      const headRoot = path.resolve(tmpDir, "checkout-b");
 
       const basePayload = [
         {
-          filePath: path.resolve(process.cwd(), "app/example.ts"),
+          filePath: path.join(baseRoot, "app/example.ts"),
+          errorCount: 1,
+          warningCount: 0,
+          messages: [{ ruleId: "@typescript-eslint/no-explicit-any", severity: 2 }],
+        },
+      ];
+      const sameDifferentRootPayload = [
+        {
+          filePath: path.join(headRoot, "app/example.ts"),
           errorCount: 1,
           warningCount: 0,
           messages: [{ ruleId: "@typescript-eslint/no-explicit-any", severity: 2 }],
@@ -143,7 +175,7 @@ function main() {
       ];
       const badPayload = [
         {
-          filePath: path.resolve(process.cwd(), "app/example.ts"),
+          filePath: path.join(headRoot, "app/example.ts"),
           errorCount: 2,
           warningCount: 0,
           messages: [
@@ -154,20 +186,55 @@ function main() {
       ];
 
       fs.writeFileSync(baseFile, JSON.stringify(basePayload));
-      fs.writeFileSync(sameFile, JSON.stringify(basePayload));
+      fs.writeFileSync(sameFile, JSON.stringify(sameDifferentRootPayload));
       fs.writeFileSync(badFile, JSON.stringify(badPayload));
+      fs.writeFileSync(malformedFile, "{not json");
 
-      // Same count passes
-      execFileSync(process.execPath, [script, baseFile, sameFile], { stdio: "pipe" });
+      // Different absolute roots with identical relative paths & counts -> PASS
+      execFileSync(
+        process.execPath,
+        [script, "--base-root", baseRoot, "--head-root", headRoot, baseFile, sameFile],
+        { stdio: "pipe" },
+      );
 
-      // New violation fails with exit code 1
-      let failed = false;
+      // Missing baseline -> PASS explicitly
+      const skipOut = execFileSync(
+        process.execPath,
+        [script, "--head-root", headRoot, missingBase, sameFile],
+        { encoding: "utf8" },
+      );
+      assert.match(skipOut, /missing base history/i);
+
+      // New violation -> FAIL (exit 1)
+      let failedOnIncrease = false;
       try {
-        execFileSync(process.execPath, [script, baseFile, badFile], { stdio: "pipe" });
+        execFileSync(
+          process.execPath,
+          [script, "--base-root", baseRoot, "--head-root", headRoot, baseFile, badFile],
+          { stdio: "pipe" },
+        );
       } catch {
-        failed = true;
+        failedOnIncrease = true;
       }
-      assert.equal(failed, true, "lint regression script must fail on new violation");
+      assert.equal(failedOnIncrease, true, "lint regression script must fail on new violation");
+
+      // Missing head report -> FAIL (exit 2)
+      let failedOnMissingHead = false;
+      try {
+        execFileSync(process.execPath, [script, baseFile, missingHead], { stdio: "pipe" });
+      } catch {
+        failedOnMissingHead = true;
+      }
+      assert.equal(failedOnMissingHead, true, "must fail when head report is missing");
+
+      // Malformed head report -> FAIL (exit 2)
+      let failedOnMalformed = false;
+      try {
+        execFileSync(process.execPath, [script, baseFile, malformedFile], { stdio: "pipe" });
+      } catch {
+        failedOnMalformed = true;
+      }
+      assert.equal(failedOnMalformed, true, "must fail when head report is malformed");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

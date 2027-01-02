@@ -71,6 +71,8 @@ seed-script.js
 docs/
 cswithbs_demo/
 scripts/
+!.github/scripts/
+!.github/scripts/check-lint-regression.mjs
 .vercel
 
 # ===========================

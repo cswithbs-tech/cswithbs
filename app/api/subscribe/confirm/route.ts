@@ -37,15 +37,21 @@ export async function POST(req: Request) {
     const tokenHash = hashOpaqueToken(rawToken);
     const now = new Date();
 
-    // Atomic single-use token consumption; NEVER clears bounced, complained, or admin_suppressed records.
+    // Atomic single-use token consumption; requires Mongoose 9 `updatePipeline: true` for aggregation $set.
+    // Requires a current pending / legacy review request and NEVER overrides unsubscribe, bounces, complaints, or admin suppression.
     // Safely resolves ONLY the obsolete `legacy_import_review` marker on valid fresh consent.
     const updated = await Subscriber.findOneAndUpdate(
       {
         confirmTokenHash: tokenHash,
         confirmTokenExpiresAt: { $gt: now },
-        status: { $nin: ["bounced", "complained", "suppressed"] },
+        status: { $nin: ["unsubscribed", "bounced", "complained", "suppressed", "confirmed"] },
         suppressionReason: { $nin: ["complaint", "hard_bounce", "admin_suppressed"] },
         bounceType: { $ne: "hard" },
+        $or: [
+          { status: "pending" },
+          { consentStatus: "legacy_unverified" },
+          { suppressionReason: "legacy_import_review" },
+        ],
       },
       [
         {
@@ -66,7 +72,7 @@ export async function POST(req: Request) {
           },
         },
       ],
-      { returnDocument: "after" },
+      { returnDocument: "after", updatePipeline: true },
     ).lean();
 
     if (!updated) {

@@ -205,23 +205,79 @@ export async function requestNewsletterConfirmation(params: {
       };
     }
 
-    // Renew pending confirmation token (invalidates any previous link!)
+    // Atomic guarded renewal (prevents overwriting an overlapping unsubscribe or suppression write!)
     const { rawToken, tokenHash, expiresAt } = createConfirmationToken();
-    existing.status = "pending";
-    existing.active = false;
-    existing.topics =
+    const nextTopics =
       Array.isArray(params.topics) && safeTopics.length > 0
         ? safeTopics
         : Array.isArray(existing.topics) && existing.topics.length > 0
           ? existing.topics
           : topics;
-    existing.consentRequestedAt = now;
-    existing.consentSource = params.consentSource;
-    existing.consentEvidence = `${params.evidenceTag}@${now.toISOString()}`;
-    existing.confirmTokenHash = tokenHash;
-    existing.confirmTokenExpiresAt = expiresAt;
-    // Keep legacy_unverified / legacy_import_review until token is ACTUALLY confirmed!
-    await existing.save();
+
+    const disallowedStatuses = params.allowResubscribeFromUnsubscribed
+      ? ["bounced", "complained", "suppressed", "confirmed"]
+      : ["bounced", "complained", "suppressed", "confirmed", "unsubscribed"];
+
+    const renewed = await Subscriber.findOneAndUpdate(
+      {
+        _id: existing._id,
+        status: { $nin: disallowedStatuses },
+        suppressionReason: { $nin: ["complaint", "hard_bounce", "admin_suppressed"] },
+        bounceType: { $ne: "hard" },
+        ...(params.allowResubscribeFromUnsubscribed
+          ? {}
+          : {
+              $or: [
+                { status: "pending" },
+                { consentStatus: "legacy_unverified" },
+                { suppressionReason: "legacy_import_review" },
+              ],
+            }),
+      },
+      {
+        $set: {
+          status: "pending",
+          active: false,
+          topics: nextTopics,
+          consentRequestedAt: now,
+          consentSource: params.consentSource,
+          consentEvidence: `${params.evidenceTag}@${now.toISOString()}`,
+          confirmTokenHash: tokenHash,
+          confirmTokenExpiresAt: expiresAt,
+        },
+      },
+      { returnDocument: "after" },
+    ).lean();
+
+    if (!renewed) {
+      // Concurrent state transition occurred (opt-out, suppression, or confirmation) — preserve it!
+      const fresh = await Subscriber.findById(existing._id)
+        .select("status active consentStatus suppressionReason bounceType")
+        .lean();
+      const freshStatus = String((fresh as { status?: string } | null)?.status || "").toLowerCase();
+      if (freshStatus === "confirmed") {
+        return {
+          requested: false,
+          sent: false,
+          reason: "already_confirmed",
+          pending: false,
+        };
+      }
+      if (freshStatus === "unsubscribed") {
+        return {
+          requested: false,
+          sent: false,
+          reason: "unsubscribed_requires_explicit",
+          pending: false,
+        };
+      }
+      return {
+        requested: false,
+        sent: false,
+        reason: "blocked_suppression",
+        pending: false,
+      };
+    }
 
     const delivery = await dispatchConfirmationEmail(
       cleanEmail,

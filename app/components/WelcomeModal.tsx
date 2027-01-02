@@ -156,7 +156,7 @@ export function WelcomeModal() {
 
             {/* Image Section */}
             <div className={`relative shrink-0 overflow-hidden bg-black light:bg-surface-elevated ${
-              isImageOnly 
+              isImageOnly
                 ? 'w-full flex items-center justify-center' 
                 : 'w-full aspect-[4/3] md:aspect-auto md:w-[45%]'
             }`}>

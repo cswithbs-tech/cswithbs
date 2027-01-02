@@ -110,7 +110,7 @@ export async function generateMetadata({
 
   if (!currentNote) return { title: "Lesson Not Found" };
 
-  const title = `${currentNote.title} | ${subject.name} | CSWITHBS`;
+  const title = `${currentNote.title} | ${subject.name}`;
   const description =
     currentNote.excerpt ||
     `Study ${currentNote.title} in the ${subject.name} course on CSWITHBS.`;

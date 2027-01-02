@@ -56,7 +56,7 @@ export async function generateMetadata({
     };
   }
 
-  const title = `${subject.name} Course | CSWITHBS`;
+  const title = `${subject.name} Course`;
   const description = subject.description || `Master ${subject.name} with structured chapters and comprehensive notes.`;
 
   return {

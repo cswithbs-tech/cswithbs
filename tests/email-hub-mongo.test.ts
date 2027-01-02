@@ -8,6 +8,8 @@ import EmailWebhookEvent from "../models/EmailWebhookEvent";
 import Subscriber from "../models/Subscriber";
 import Post from "../models/Post";
 import Note from "../models/Note";
+import { createConfirmationToken } from "../lib/newsletter-tokens";
+import { requestNewsletterConfirmation } from "../lib/newsletter-confirmation";
 import User from "../models/User";
 import {
   approveNewsletterCampaign,
@@ -1037,6 +1039,287 @@ async function main() {
 
       await Post.deleteOne({ _id: post._id });
       await Note.deleteOne({ _id: note._id });
+    });
+
+    // -------------------------------------------------------------------------
+    // TEST 9: Real POST /api/subscribe/confirm route handler against Mongoose 9!
+    // Covers valid, duplicate, expired, obsolete after resend, legacy repair,
+    // unsubscribed, suppressed, and guarded renewal.
+    // -------------------------------------------------------------------------
+    await test("Mongo: POST /api/subscribe/confirm works end-to-end with Mongoose 9 updatePipeline", async () => {
+      process.env.MONGODB_URI = mongoUri;
+      const { POST: confirmPost } = await import("../app/api/subscribe/confirm/route");
+      await Subscriber.deleteMany({});
+      const callConfirm = async (token: string, ipSuffix: number) => {
+        const req = new Request("http://127.0.0.1:3000/api/subscribe/confirm", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-forwarded-for": `10.20.30.${ipSuffix}`,
+          },
+          body: JSON.stringify({ token }),
+        });
+        const res = await confirmPost(req);
+        return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+      };
+
+      // 1. Valid pending token -> 200, confirmed + double_opt_in, token cleared
+      const tok1 = createConfirmationToken();
+      await Subscriber.create({
+        email: "confirm-ok@example.com",
+        active: false,
+        status: "pending",
+        consentStatus: "none",
+        confirmTokenHash: tok1.tokenHash,
+        confirmTokenExpiresAt: tok1.expiresAt,
+      });
+      const r1 = await callConfirm(tok1.rawToken, 1);
+      assert.equal(r1.status, 200);
+      const okSub = (await Subscriber.findOne({ email: "confirm-ok@example.com" }).select("+confirmTokenHash").lean()) as {
+        status: string;
+        active: boolean;
+        consentStatus: string;
+        confirmTokenHash: string | null;
+      };
+      assert.equal(okSub.status, "confirmed");
+      assert.equal(okSub.active, true);
+      assert.equal(okSub.consentStatus, "double_opt_in");
+      assert.equal(okSub.confirmTokenHash, null);
+
+      // 2. Duplicate reuse -> 400
+      const rDup = await callConfirm(tok1.rawToken, 2);
+      assert.equal(rDup.status, 400);
+
+      // 3. Expired token -> 400
+      const tokExp = createConfirmationToken();
+      await Subscriber.create({
+        email: "confirm-exp@example.com",
+        active: false,
+        status: "pending",
+        consentStatus: "none",
+        confirmTokenHash: tokExp.tokenHash,
+        confirmTokenExpiresAt: new Date(Date.now() - 60_000),
+      });
+      const rExp = await callConfirm(tokExp.rawToken, 3);
+      assert.equal(rExp.status, 400);
+
+      // 4. Obsolete token after resend -> 400, new token -> 200
+      const tokOld = createConfirmationToken();
+      await Subscriber.create({
+        email: "confirm-resend@example.com",
+        active: false,
+        status: "pending",
+        consentStatus: "none",
+        confirmTokenHash: tokOld.tokenHash,
+        confirmTokenExpiresAt: tokOld.expiresAt,
+      });
+      let sentNewRaw = "";
+      await requestNewsletterConfirmation({
+        email: "confirm-resend@example.com",
+        source: "test",
+        consentSource: "test",
+        evidenceTag: "resend_test",
+        transport: {
+          async sendConfirmation({ text }) {
+            const m = text.match(/token=([A-Za-z0-9\-_]+)/);
+            if (m) sentNewRaw = decodeURIComponent(m[1]);
+            return { ok: true };
+          },
+        },
+      });
+      assert.ok(sentNewRaw);
+      const rOld = await callConfirm(tokOld.rawToken, 4);
+      assert.equal(rOld.status, 400);
+      const rNew = await callConfirm(sentNewRaw, 5);
+      assert.equal(rNew.status, 200);
+
+      // 5. Legacy review repair -> 200 and clears ONLY legacy_import_review
+      const tokLeg = createConfirmationToken();
+      await Subscriber.create({
+        email: "confirm-legacy@example.com",
+        active: false,
+        status: "pending",
+        consentStatus: "legacy_unverified",
+        suppressionReason: "legacy_import_review",
+        confirmTokenHash: tokLeg.tokenHash,
+        confirmTokenExpiresAt: tokLeg.expiresAt,
+      });
+      const rLeg = await callConfirm(tokLeg.rawToken, 6);
+      assert.equal(rLeg.status, 200);
+      const legSub = (await Subscriber.findOne({ email: "confirm-legacy@example.com" }).lean()) as {
+        status: string;
+        suppressionReason: string;
+      };
+      assert.equal(legSub.status, "confirmed");
+      assert.equal(legSub.suppressionReason, "");
+
+      // 6. Unsubscribed record with stale token -> 400, remains unsubscribed
+      const tokUnsub = createConfirmationToken();
+      await Subscriber.create({
+        email: "confirm-unsub@example.com",
+        active: false,
+        status: "unsubscribed",
+        consentStatus: "double_opt_in",
+        suppressionReason: "user_unsubscribed",
+        confirmTokenHash: tokUnsub.tokenHash,
+        confirmTokenExpiresAt: tokUnsub.expiresAt,
+      });
+      const rUnsub = await callConfirm(tokUnsub.rawToken, 7);
+      assert.equal(rUnsub.status, 400);
+      const unsubAfter = (await Subscriber.findOne({ email: "confirm-unsub@example.com" }).lean()) as { status: string };
+      assert.equal(unsubAfter.status, "unsubscribed");
+
+      // 7. Suppressed (complaint) record -> 400, suppression preserved
+      const tokComp = createConfirmationToken();
+      await Subscriber.create({
+        email: "confirm-comp@example.com",
+        active: false,
+        status: "complained",
+        consentStatus: "double_opt_in",
+        suppressionReason: "complaint",
+        confirmTokenHash: tokComp.tokenHash,
+        confirmTokenExpiresAt: tokComp.expiresAt,
+      });
+      const rComp = await callConfirm(tokComp.rawToken, 8);
+      assert.equal(rComp.status, 400);
+      const compAfter = (await Subscriber.findOne({ email: "confirm-comp@example.com" }).lean()) as {
+        status: string;
+        suppressionReason: string;
+      };
+      assert.equal(compAfter.status, "complained");
+      assert.equal(compAfter.suppressionReason, "complaint");
+
+      // 8. Guarded renewal never overwrites unsubscribed record when resubscribe flag is false
+      const renewBlocked = await requestNewsletterConfirmation({
+        email: "confirm-unsub@example.com",
+        source: "homepage",
+        consentSource: "homepage",
+        evidenceTag: "web_form",
+        allowResubscribeFromUnsubscribed: false,
+      });
+      assert.equal(renewBlocked.requested, false);
+      assert.equal(renewBlocked.reason, "unsubscribed_requires_explicit");
+    });
+
+    // -------------------------------------------------------------------------
+    // TEST 10: Legacy quota reconciliation upgrade compatibility (EXACT fixture)
+    // Prior schema op with A settled (numeric=1, no settledIds, no appliedKeys) +
+    // 1 independent hold (bucket balance=2) -> reconciling A & B leaves 1!
+    // Plus ambiguous legacy op preserves hold and surfaces warning.
+    // -------------------------------------------------------------------------
+    await test("Mongo: legacy upgrade reconciliation avoids double-decrementing A and preserves ambiguous holds", async () => {
+      await Promise.all([
+        NewsletterQuotaBucket.deleteMany({}),
+        NewsletterOperation.deleteMany({}),
+      ]);
+
+      const now = new Date("2026-12-31T14:00:00.000Z");
+      const dayKey = "day:2026-12-31";
+      const monthKey = "month:2026-12";
+
+      await NewsletterQuotaBucket.insertMany([
+        { key: dayKey, reservedCount: 2 },
+        { key: monthKey, reservedCount: 2 },
+      ]);
+      const campDoc = await Newsletter.create({ subject: "Legacy Quota Upgrade", content: "<p>Hi</p>" });
+
+      // Independent unrelated hold (1 unit)
+      await NewsletterOperation.create({
+        campaignId: campDoc._id,
+        operationId: "op_unrelated_hold",
+        mode: "broadcast",
+        reservedCount: 1,
+        acceptedProviderIds: ["indep_1"],
+        reservationDayKey: dayKey,
+        reservationMonthKey: monthKey,
+        reservationDateKey: "2026-12-31",
+        reservationState: "accepted_held",
+        status: "completed",
+      });
+
+      // Exact legacy schema op: A already reconciled & settled numerically (1), NO settled IDs arrays!
+      await NewsletterOperation.collection.insertOne({
+        campaignId: campDoc._id,
+        operationId: "op_legacy_ab",
+        mode: "broadcast",
+        reservedCount: 2,
+        acceptedProviderIds: ["legacy_A", "legacy_B"],
+        reconciledDayProviderIds: ["legacy_A"],
+        reconciledMonthProviderIds: ["legacy_A"],
+        bucketSettledDayCount: 1,
+        bucketSettledMonthCount: 1,
+        reservationDayKey: dayKey,
+        reservationMonthKey: monthKey,
+        reservationDateKey: "2026-12-31",
+        reservationState: "accepted_held",
+        status: "completed",
+      });
+
+      // Concurrent summaries catch up A & B -> B decrements once, A is backfilled WITHOUT decrement!
+      const fetcher = async (ts: Date) => ({
+        ok: true as const,
+        sentToday: 2,
+        receivedToday: 0,
+        sentThisMonth: 2,
+        sentTodayIds: ["legacy_A", "legacy_B"],
+        sentThisMonthIds: ["legacy_A", "legacy_B"],
+        fetchedAt: ts.toISOString(),
+        recentActivity: [],
+      });
+      const [qA, qB] = await Promise.all([
+        getNewsletterQuotaSummary({ now, quotaFetcher: fetcher }),
+        getNewsletterQuotaSummary({ now, quotaFetcher: fetcher }),
+      ]);
+      assert.equal(qA.reservedToday, 1, "both buckets must retain the 1 independent hold");
+      assert.equal(qB.reservedToday, 1);
+      assert.equal(qA.reservedThisMonth, 1);
+      assert.equal(qB.reservedThisMonth, 1);
+
+      const dayBucket = (await NewsletterQuotaBucket.findOne({ key: dayKey }).lean()) as { reservedCount: number };
+      const monthBucket = (await NewsletterQuotaBucket.findOne({ key: monthKey }).lean()) as { reservedCount: number };
+      assert.equal(dayBucket.reservedCount, 1);
+      assert.equal(monthBucket.reservedCount, 1);
+
+      // Replay must be a complete no-op
+      const replay = await reconcileAcceptedReservations(
+        { sentTodayIds: ["legacy_A", "legacy_B"], sentThisMonthIds: ["legacy_A", "legacy_B"] },
+        now,
+      );
+      assert.equal(replay.settledDayCount, 0);
+      assert.equal(replay.settledMonthCount, 0);
+
+      // Ambiguous legacy op: 2 reconciled IDs but numeric settled count is 1 -> preserve hold & warn!
+      await NewsletterQuotaBucket.updateOne({ key: dayKey }, { $set: { reservedCount: 2 } });
+      await NewsletterQuotaBucket.updateOne({ key: monthKey }, { $set: { reservedCount: 2 } });
+      await NewsletterOperation.collection.insertOne({
+        campaignId: campDoc._id,
+        operationId: "op_legacy_ambiguous",
+        mode: "broadcast",
+        reservedCount: 2,
+        acceptedProviderIds: ["amb_A", "amb_B"],
+        reconciledDayProviderIds: ["amb_A", "amb_B"],
+        reconciledMonthProviderIds: ["amb_A", "amb_B"],
+        bucketSettledDayCount: 1,
+        bucketSettledMonthCount: 1,
+        reservationDayKey: dayKey,
+        reservationMonthKey: monthKey,
+        reservationDateKey: "2026-12-31",
+        reservationState: "accepted_held",
+        status: "completed",
+      });
+      const ambRes = await reconcileAcceptedReservations(
+        { sentTodayIds: ["amb_A", "amb_B"], sentThisMonthIds: ["amb_A", "amb_B"] },
+        now,
+      );
+      assert.ok(ambRes.legacyWarnings >= 2, "must surface ambiguity warning for day & month");
+      assert.equal(ambRes.settledDayCount, 0);
+      assert.equal(ambRes.settledMonthCount, 0);
+      const dayAfterAmb = (await NewsletterQuotaBucket.findOne({ key: dayKey }).lean()) as { reservedCount: number };
+      assert.equal(dayAfterAmb.reservedCount, 2, "ambiguous hold must remain preserved");
+      const ambOp = (await NewsletterOperation.findOne({ operationId: "op_legacy_ambiguous" }).lean()) as {
+        reservationState: string;
+      };
+      assert.equal(ambOp.reservationState, "accepted_held", "ambiguous op must NOT release");
     });
 
     console.log(`\nALL ${passed} DISPOSABLE MONGO EMAIL HUB TESTS PASSED`);

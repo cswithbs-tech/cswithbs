@@ -57,16 +57,26 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          npm run lint -- --format json -o /tmp/eslint-head.json || true
+          HEAD_RC=0
+          npm run lint -- --format json -o /tmp/eslint-head.json || HEAD_RC=$?
+          if [ "$HEAD_RC" -gt 1 ]; then
+            echo "ESLint failed with fatal exit code $HEAD_RC"
+            exit "$HEAD_RC"
+          fi
           if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             git worktree add --detach /tmp/ci-lint-base "$BASE_SHA"
-            cp -r node_modules /tmp/ci-lint-base/node_modules
-            (cd /tmp/ci-lint-base && npm run lint -- --format json -o /tmp/eslint-base.json || true)
+            ln -s "$PWD/node_modules" /tmp/ci-lint-base/node_modules
+            BASE_RC=0
+            (cd /tmp/ci-lint-base && npm run lint -- --format json -o /tmp/eslint-base.json) || BASE_RC=$?
             git worktree remove --force /tmp/ci-lint-base
-            node .github/scripts/check-lint-regression.mjs /tmp/eslint-base.json /tmp/eslint-head.json
+            if [ "$BASE_RC" -gt 1 ]; then
+              echo "Baseline ESLint failed with fatal exit code $BASE_RC"
+              exit "$BASE_RC"
+            fi
+            node .github/scripts/check-lint-regression.mjs --base-root /tmp/ci-lint-base --head-root "$PWD" /tmp/eslint-base.json /tmp/eslint-head.json
           else
             echo "Base commit history unavailable; reporting head ESLint summary without failing on historical debt."
-            node .github/scripts/check-lint-regression.mjs /tmp/eslint-missing.json /tmp/eslint-head.json
+            node .github/scripts/check-lint-regression.mjs --head-root "$PWD" /tmp/eslint-missing.json /tmp/eslint-head.json
           fi
 
       - name: Production build check

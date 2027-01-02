@@ -378,7 +378,7 @@ export async function reconcileAcceptedReservations(
     sentThisMonthIds?: string[];
   },
   now: Date = new Date(),
-): Promise<{ settledDayCount: number; settledMonthCount: number }> {
+): Promise<{ settledDayCount: number; settledMonthCount: number; legacyWarnings: number }> {
   const todayBucketKey = `day:${getUtcDateKey(now)}`;
   const monthBucketKey = `month:${getUtcMonthKey(now)}`;
   const todayIdSet = new Set((usage.sentTodayIds || []).filter(Boolean));
@@ -477,6 +477,7 @@ export async function reconcileAcceptedReservations(
 
   let settledDayCount = 0;
   let settledMonthCount = 0;
+  let legacyWarnings = 0;
 
   async function settlePeriodForOp(params: {
     opId: mongoose.Types.ObjectId;
@@ -485,10 +486,11 @@ export async function reconcileAcceptedReservations(
     observedIdSet: Set<string>;
     alreadyReconciled: Set<string>;
     alreadySettled: Set<string>;
+    numericSettled: number;
     reconciledField: "reconciledDayProviderIds" | "reconciledMonthProviderIds";
     settledIdsField: "bucketSettledDayIds" | "bucketSettledMonthIds";
     settledCountField: "bucketSettledDayCount" | "bucketSettledMonthCount";
-  }): Promise<{ appliedHere: number; settledCount: number }> {
+  }): Promise<{ appliedHere: number; settledCount: number; ambiguous: boolean }> {
     const {
       opId,
       bucketKey,
@@ -496,6 +498,7 @@ export async function reconcileAcceptedReservations(
       observedIdSet,
       alreadyReconciled,
       alreadySettled,
+      numericSettled,
       reconciledField,
       settledIdsField,
       settledCountField,
@@ -503,8 +506,89 @@ export async function reconcileAcceptedReservations(
 
     let appliedHere = 0;
     const opIdStr = String(opId);
-    const newlyMatched = new Set<string>();
 
+    // --- LEGACY UPGRADE COMPATIBILITY ---
+    // Operations created before `bucketSettled*Ids` / `appliedSettlementIds` existed
+    // have numeric settled counts + reconciled IDs, but empty per-ID settled arrays.
+    // Run this BEFORE recording any newly observed IDs so concurrent readers cannot
+    // race into falsely treating a newly observed ID as ambiguous.
+    if (alreadySettled.size === 0 && numericSettled > 0) {
+      const legacyIds = Array.from(alreadyReconciled).filter(Boolean);
+      if (legacyIds.length === numericSettled) {
+        // Every already-reconciled ID is demonstrably settled under the prior schema.
+        // Atomically claim & backfill the per-ID settled arrays WITHOUT decrementing the bucket!
+        const claimedBackfill = await NewsletterOperation.findOneAndUpdate(
+          {
+            _id: opId,
+            [settledCountField]: numericSettled,
+            $and: [
+              {
+                $or: [
+                  { [settledIdsField]: { $exists: false } },
+                  { [settledIdsField]: { $size: 0 } },
+                ],
+              },
+              {
+                $expr: {
+                  $eq: [{ $size: { $ifNull: [`$${reconciledField}`, []] } }, numericSettled],
+                },
+              },
+            ],
+          },
+          { $set: { [settledIdsField]: legacyIds } },
+          { returnDocument: "after" },
+        )
+          .select(settledIdsField)
+          .lean();
+
+        const settleKeysToAdd = legacyIds.map((pid) => `${opIdStr}:${pid}`);
+        if (claimedBackfill) {
+          await NewsletterQuotaBucket.updateOne(
+            { key: bucketKey },
+            {
+              $addToSet: { appliedSettlementIds: { $each: settleKeysToAdd } },
+              $set: { updatedAt: now },
+            },
+          );
+          for (const pid of legacyIds) alreadySettled.add(pid);
+        } else {
+          // Another concurrent reader may have already backfilled; re-read fresh settled state
+          const recheck = await NewsletterOperation.findById(opId)
+            .select(`${settledIdsField} ${settledCountField}`)
+            .lean();
+          const recheckArr = Array.isArray((recheck as Record<string, unknown> | null)?.[settledIdsField])
+            ? ((recheck as Record<string, unknown>)[settledIdsField] as string[])
+            : [];
+          if (recheckArr.length > 0) {
+            await NewsletterQuotaBucket.updateOne(
+              { key: bucketKey },
+              {
+                $addToSet: {
+                  appliedSettlementIds: { $each: recheckArr.map((pid) => `${opIdStr}:${pid}`) },
+                },
+                $set: { updatedAt: now },
+              },
+            );
+            for (const pid of recheckArr) alreadySettled.add(pid);
+          } else {
+            // Truly ambiguous legacy state — preserve hold and warn!
+            console.warn(
+              `[newsletter-quota] Ambiguous legacy settlement on operation ${opIdStr} (${bucketKey}); preserving hold.`,
+            );
+            return { appliedHere: 0, settledCount: numericSettled, ambiguous: true };
+          }
+        }
+      } else {
+        // Ambiguous partial legacy count (e.g., reconciled IDs != numeric settled count).
+        // NEVER guess which IDs were decremented — preserve hold and surface warning!
+        console.warn(
+          `[newsletter-quota] Ambiguous legacy settlement on operation ${opIdStr} (${bucketKey}: reconciled=${legacyIds.length}, settled=${numericSettled}); preserving hold.`,
+        );
+        return { appliedHere: 0, settledCount: numericSettled, ambiguous: true };
+      }
+    }
+
+    const newlyMatched = new Set<string>();
     for (const pid of acceptedIds) {
       if (!pid) continue;
       const inAlready = alreadyReconciled.has(pid);
@@ -583,7 +667,7 @@ export async function reconcileAcceptedReservations(
       freshArr.length,
       Number((freshOp as Record<string, unknown> | null)?.[settledCountField] || 0),
     );
-    return { appliedHere, settledCount: freshCount };
+    return { appliedHere, settledCount: freshCount, ambiguous: false };
   }
 
   for (const raw of ops) {
@@ -612,6 +696,7 @@ export async function reconcileAcceptedReservations(
 
     let freshSettledDay = Math.max(alreadySettledDay.size, Number(op.bucketSettledDayCount || 0));
     let freshSettledMonth = Math.max(alreadySettledMonth.size, Number(op.bucketSettledMonthCount || 0));
+    let hadAmbiguous = false;
 
     // --- TODAY BUCKET ---
     if (op.reservationDayKey === todayBucketKey) {
@@ -622,12 +707,17 @@ export async function reconcileAcceptedReservations(
         observedIdSet: todayIdSet,
         alreadyReconciled: alreadyDay,
         alreadySettled: alreadySettledDay,
+        numericSettled: Math.max(0, Number(op.bucketSettledDayCount || 0)),
         reconciledField: "reconciledDayProviderIds",
         settledIdsField: "bucketSettledDayIds",
         settledCountField: "bucketSettledDayCount",
       });
       settledDayCount += res.appliedHere;
       freshSettledDay = res.settledCount;
+      if (res.ambiguous) {
+        hadAmbiguous = true;
+        legacyWarnings += 1;
+      }
     }
 
     // --- MONTH BUCKET ---
@@ -639,20 +729,27 @@ export async function reconcileAcceptedReservations(
         observedIdSet: monthIdSet,
         alreadyReconciled: alreadyMonth,
         alreadySettled: alreadySettledMonth,
+        numericSettled: Math.max(0, Number(op.bucketSettledMonthCount || 0)),
         reconciledField: "reconciledMonthProviderIds",
         settledIdsField: "bucketSettledMonthIds",
         settledCountField: "bucketSettledMonthCount",
       });
       settledMonthCount += res.appliedHere;
       freshSettledMonth = res.settledCount;
+      if (res.ambiguous) {
+        hadAmbiguous = true;
+        legacyWarnings += 1;
+      }
     }
 
     // Mark operation `released` ONLY when ALL accepted IDs are reconciled & settled
-    // in the month bucket (AND day bucket if still in the same UTC day) AND zero unknown holds remain!
+    // in the month bucket (AND day bucket if still in the same UTC day), zero unknown holds remain,
+    // AND no ambiguous legacy settlement was detected!
     const unknownCount = Number(op.reservationUnknownCount || 0);
     const daySatisfied =
       op.reservationDayKey !== todayBucketKey || freshSettledDay >= acceptedIds.length;
     if (
+      !hadAmbiguous &&
       op.reservationState === "accepted_held" &&
       acceptedIds.length > 0 &&
       freshSettledMonth >= acceptedIds.length &&
@@ -666,7 +763,7 @@ export async function reconcileAcceptedReservations(
     }
   }
 
-  return { settledDayCount, settledMonthCount };
+  return { settledDayCount, settledMonthCount, legacyWarnings };
 }
 
 export async function getNewsletterQuotaSummary(params?: {

@@ -11,6 +11,7 @@ export interface AccountNewsletterInput {
   emailVerified?: boolean | null;
   newsletterSignupSource?: string | null;
   newsletterOnboardingVersion?: number | null;
+  newsletterPromptPresentedAt?: Date | string | null;
   newsletterPromptDismissedAt?: Date | string | null;
   newsletterPromptDecision?: string | null;
 }
@@ -46,6 +47,7 @@ export function computeMemberNewsletterState(
   const requiresConfirmationLink = !emailVerified;
   const onboardingVersion = Number(user.newsletterOnboardingVersion || 0);
   const signupSource = String(user.newsletterSignupSource || "");
+  const presented = Boolean(user.newsletterPromptPresentedAt);
   const dismissed = Boolean(user.newsletterPromptDismissedAt);
   const decision = String(user.newsletterPromptDecision || "");
 
@@ -96,14 +98,16 @@ export function computeMemberNewsletterState(
   // - Already confirmed & eligible
   // - Terminal excluded (bounced, complained, suppressed, unsubscribed)
   // - Genuine pending confirmation request (show status + resend in profile)
-  // - Already dismissed or decided on any device
+  // - Already presented, dismissed, or decided on any device
   // - New email/password signup (only got the unchecked signup checkbox)
   const decided =
     isAdmin ||
     isConfirmedEligible ||
     isTerminalExcluded ||
     isGenuinePending ||
+    presented ||
     dismissed ||
+    decision === "presented" ||
     decision === "dismissed" ||
     decision === "no_thanks" ||
     decision === "subscribed" ||

@@ -62,6 +62,7 @@ export async function GET() {
         emailVerified: u.emailVerified as boolean | undefined,
         newsletterSignupSource: u.newsletterSignupSource as string | undefined,
         newsletterOnboardingVersion: u.newsletterOnboardingVersion as number | undefined,
+        newsletterPromptPresentedAt: u.newsletterPromptPresentedAt as Date | null | undefined,
         newsletterPromptDismissedAt: u.newsletterPromptDismissedAt as Date | null | undefined,
         newsletterPromptDecision: u.newsletterPromptDecision as string | undefined,
       },
@@ -253,12 +254,16 @@ export async function POST(req: Request) {
       }
     }
 
-    // Unverified ownership OR explicit confirmation resend MUST send a double opt-in link
+    // Unverified ownership, explicit resend, OR resubscribing from an unsubscribed record
+    // MUST send a double opt-in confirmation link (server-enforced regardless of client flags!)
+    const isExistingUnsubscribed =
+      Boolean(existing) && String(existing?.status || "").toLowerCase() === "unsubscribed";
     if (
       !emailVerified ||
       action === "send_confirmation" ||
       action === "resend_confirmation" ||
-      wantsResubscribe
+      wantsResubscribe ||
+      isExistingUnsubscribed
     ) {
       const rl = await checkSharedRateLimit(`nl-member-confirm:${String(u._id)}`, 5, 15 * 60 * 1000);
       if (!rl.allowed) {
@@ -274,7 +279,7 @@ export async function POST(req: Request) {
         consentSource: action === "resend_confirmation" ? "profile_resend" : "authenticated_prompt",
         evidenceTag: `member_confirm_request:${action}`,
         topics,
-        allowResubscribeFromUnsubscribed: wantsResubscribe,
+        allowResubscribeFromUnsubscribed: wantsResubscribe || isExistingUnsubscribed,
       });
 
       if (confirmResult.reason === "blocked_suppression") {
@@ -317,13 +322,14 @@ export async function POST(req: Request) {
     }
 
     // Verified email ownership + explicit user click -> subscribe atomically!
+    // NEVER supersedes an intervening unsubscribe, bounce, complaint, or admin suppression.
     // Safely clear ONLY obsolete `legacy_import_review` marker; preserve all real suppressions.
     if (existing) {
       const repairSet = buildSafeConsentRepairSet(existing.suppressionReason);
       const updated = await Subscriber.findOneAndUpdate(
         {
           _id: existing._id,
-          status: { $nin: ["bounced", "complained", "suppressed"] },
+          status: { $nin: ["bounced", "complained", "suppressed", "unsubscribed"] },
           suppressionReason: { $nin: ["complaint", "hard_bounce", "admin_suppressed"] },
           bounceType: { $ne: "hard" },
         },
@@ -351,7 +357,10 @@ export async function POST(req: Request) {
 
       if (!updated) {
         return NextResponse.json(
-          { error: "This email address is currently suppressed." },
+          {
+            error:
+              "Your subscription status changed concurrently (unsubscribed or suppressed). Please reload your preferences before continuing.",
+          },
           { status: 409 },
         );
       }

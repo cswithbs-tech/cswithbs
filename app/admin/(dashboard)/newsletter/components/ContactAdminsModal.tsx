@@ -27,6 +27,7 @@ export function ContactAdminsModal({ open, onClose }: ContactAdminsModalProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
+  const [composeUrl, setComposeUrl] = useState("");
   const [fallbackCopyText, setFallbackCopyText] = useState("");
   const [tooLongWarning, setTooLongWarning] = useState(false);
 
@@ -37,6 +38,7 @@ export function ContactAdminsModal({ open, onClose }: ContactAdminsModalProps) {
       if (!active) return;
       setError("");
       setStatusMessage("");
+      setComposeUrl("");
       setFallbackCopyText("");
       setTooLongWarning(false);
       setLoadingDir(true);
@@ -104,6 +106,7 @@ export function ContactAdminsModal({ open, onClose }: ContactAdminsModalProps) {
 
       setFallbackCopyText(String(data.copyText || ""));
       if (data.tooLong) {
+        setComposeUrl("");
         setTooLongWarning(true);
         setStatusMessage(
           "This draft is too long for a browser URL. Use Copy details below to paste into Gmail.",
@@ -111,18 +114,22 @@ export function ContactAdminsModal({ open, onClose }: ContactAdminsModalProps) {
         return;
       }
 
-      const opened = window.open(data.composeUrl, "_blank", "noopener,noreferrer");
-      if (opened) {
-        setStatusMessage(
-          data.usedBcc
-            ? "Draft opened in Gmail with recipients placed in Bcc for privacy. Review and click Send in your Gmail account."
-            : "Draft opened in Gmail. Review and click Send in your Gmail account.",
-        );
-      } else {
-        setStatusMessage(
-          "Popup was blocked by your browser. Use Copy details below to paste into Gmail.",
-        );
+      const rawUrl = String(data.composeUrl || "");
+      const safeUrl = rawUrl.startsWith("https://mail.google.com/mail/?") ? rawUrl : "";
+      if (!safeUrl) {
+        setError("Generated Gmail draft link was invalid.");
+        return;
       }
+
+      setComposeUrl(safeUrl);
+      // Note: window.open(..., "_blank", "noopener,noreferrer") always returns null in browsers;
+      // do not infer popup blocking from its return value. Provide a direct link + Copy details fallback.
+      window.open(safeUrl, "_blank", "noopener,noreferrer");
+      setStatusMessage(
+        data.usedBcc
+          ? "Gmail draft prepared with recipients placed in Bcc for privacy. If a new tab did not open, use the link below or Copy details. Nothing is sent automatically."
+          : "Gmail draft prepared. If a new tab did not open, use the link below or Copy details. Nothing is sent automatically.",
+      );
     } catch {
       setError("Network error preparing Gmail draft.");
     } finally {
@@ -266,9 +273,19 @@ export function ContactAdminsModal({ open, onClose }: ContactAdminsModalProps) {
           )}
 
           {!tooLongWarning && statusMessage && (
-            <p className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-2">
-              {statusMessage}
-            </p>
+            <div className="space-y-2 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-2">
+              <p>{statusMessage}</p>
+              {composeUrl && (
+                <a
+                  href={composeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold underline hover:text-emerald-200"
+                >
+                  Open prepared Gmail compose link <ExternalLink size={12} />
+                </a>
+              )}
+            </div>
           )}
 
           <div className="flex flex-wrap items-center justify-end gap-2 pt-2">

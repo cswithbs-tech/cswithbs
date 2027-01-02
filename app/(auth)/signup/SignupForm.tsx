@@ -20,6 +20,7 @@ export function SignupForm({ registrationEnabled }: SignupFormProps) {
   const [newsletterOptIn, setNewsletterOptIn] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
+  const [newsletterNote, setNewsletterNote] = useState("");
   const [loading, setLoading] = useState(false);
   const router = useRouter();
 
@@ -40,8 +41,31 @@ export function SignupForm({ registrationEnabled }: SignupFormProps) {
       });
 
       if (res.ok) {
+        const regData = (await res.json().catch(() => ({}))) as {
+          newsletterConfirmationStatus?: string;
+        };
+        const confStatus = regData.newsletterConfirmationStatus || "not_requested";
+        let redirectAfterLogin = "/";
+        if (newsletterOptIn) {
+          if (confStatus === "sent") {
+            setNewsletterNote(
+              "Account created! Check your inbox for your optional newsletter confirmation link.",
+            );
+          } else if (confStatus === "already_confirmed") {
+            setNewsletterNote("Account created!");
+          } else if (confStatus === "disabled" || confStatus === "preview" || confStatus === "no_provider" || confStatus === "provider_error") {
+            setNewsletterNote(
+              "Account created! We couldn't send the optional newsletter confirmation email right now — you can retry anytime in your profile.",
+            );
+            redirectAfterLogin = "/profile";
+          } else {
+            setNewsletterNote(
+              "Account created! You can review your newsletter preferences anytime in your profile.",
+            );
+          }
+        }
         setSuccess(true);
-        // Auto login
+        // Auto login (succeeds independently of newsletter email delivery)
         const loginRes = await signIn("credentials", {
           email: formData.email,
           password: formData.password,
@@ -52,7 +76,7 @@ export function SignupForm({ registrationEnabled }: SignupFormProps) {
           // Fallback if auto-login fails
           router.push("/login");
         } else {
-          router.push("/");
+          router.push(redirectAfterLogin);
         }
       } else {
         const data = await res.json();
@@ -138,7 +162,9 @@ export function SignupForm({ registrationEnabled }: SignupFormProps) {
           <h3 className="text-xl font-bold text-green-500 mb-2">
             Account Created!
           </h3>
-          <p className="text-zinc-400">Redirecting you to login...</p>
+          <p className="text-zinc-400">
+            {newsletterNote || "Signing you in..."}
+          </p>
         </div>
       ) : (
         <form className="flex flex-col gap-4" onSubmit={handleSubmit}>

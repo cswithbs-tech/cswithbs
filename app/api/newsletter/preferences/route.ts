@@ -80,6 +80,8 @@ export async function POST(req: Request) {
       const curStatus = String(sub.status || "").toLowerCase();
       sub.active = false;
       sub.unsubscribedAt = sub.unsubscribedAt || new Date();
+      sub.confirmTokenHash = null;
+      sub.confirmTokenExpiresAt = null;
       if (curStatus !== "complained" && curStatus !== "bounced") {
         sub.status = "unsubscribed";
         sub.suppressionReason = sub.suppressionReason || "user_unsubscribed";
